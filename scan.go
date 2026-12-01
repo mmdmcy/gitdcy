@@ -313,6 +313,14 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 			} else {
 				found.PushedCommits, found.PushedFindings, kept = commits, findings, read
 			}
+			if file != nil && len(file.Outside) > 0 {
+				outside, err := scanOutside(root, report.repo.remotes, file.Selfhosted, file.Outside, sinceText, config.rulesFile, allowed)
+				if err != nil {
+					found.Detail = "what reached a public remote could not be read: " + scanFirstLine(chainText(err))
+				} else {
+					found.PushedFindings = append(found.PushedFindings, outside...)
+				}
+			}
 		}
 		urls := scanURLs(report)
 		if rules == nil {
@@ -405,4 +413,34 @@ func scanStaleText(f FetchRefused) string {
 		since = "as of " + time.Unix(*f.Since, 0).UTC().Format("2006-01-02")
 	}
 	return fmt.Sprintf("the remote refs of %d checkout(s) are %s, so pulls, pushes and merges against them are not judged (give this device a login for it, then gitdcy checkouts)", f.Checkouts, since)
+}
+
+// scanOutside reads the commits on the checkout's remotes that are not on
+// a self-hosted host for the outside words, from since on. Only those
+// words are reported here: the pass over every remote finds the rest.
+func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []string, since, rulesFile string, allowed map[string]bool) ([]Finding, error) {
+	var revs []string
+	for _, remote := range remotes {
+		if remote.pushURL != "" && !remoteSelfhosted(remote.pushURL, selfhosted) {
+			revs = append(revs, "--remotes="+remote.name)
+		}
+	}
+	if len(revs) == 0 {
+		return nil, nil
+	}
+	revs = append(revs, "--since="+since)
+	commits, err := personalLog(root, revs, "", personalConfig{words: outside, rulesFile: rulesFile}, allowed)
+	if err != nil {
+		return nil, err
+	}
+	var findings []Finding
+	for _, c := range commits {
+		for _, f := range c.findings {
+			if f.Kind == findingPersonalWord || f.Kind == findingBinaryWord {
+				f.Commit = c.short
+				findings = append(findings, f)
+			}
+		}
+	}
+	return findings, nil
 }

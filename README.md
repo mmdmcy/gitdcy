@@ -345,6 +345,11 @@ selfhosted = ["forge.example.com", "192.0.2.10"]
 personal = ["Jane Doe"]
 allow = []
 
+# Words that never leave for a host that is not self-hosted: a nickname,
+# device names, the private network's name. A push to a self-hosted host may
+# carry them (the owner's own notes do); any other push is refused for them.
+outside = ["jdoe", "laptop-jane"]
+
 # Words that never go in a commit message, matched in any case and in the
 # message alone (file content is not read for them): an AI tool's credit
 # line, for instance. Each is policy, not personal data, so a refusal shows it.
@@ -401,7 +406,8 @@ with the refs on standard input). It refuses a push to a remote or branch the
 rule does not allow, and reads the commits being pushed (added lines, message,
 author and committer) for private mail addresses (gmail, outlook, icloud, ...)
 that are not the repository's own git identity, and for the owner's personal
-words. A binary file (one git shows as "Binary files ... differ") that a pushed
+words; a push to a remote that is not on a self-hosted host is read for the
+`outside` words as well. A binary file (one git shows as "Binary files ... differ") that a pushed
 commit adds or changes has its whole new content read for the personal words
 too, as UTF-8 and as UTF-16LE (a Windows home folder path in a `.pyc`, `.pdb`
 or `.dll`), ASCII letters in any case; a finding is `PATH: a word from the
@@ -463,7 +469,8 @@ per checkout its `rule` and where it may be pushed (`push`), its `remotes` with
 repository with a public remote), whether git runs the push check there
 (`hook`), and personal data in what already reached a remote since `--since`
 (`pushed_commits`, `pushed_findings`; the last 7 days by default, a bare date
-from the start of that day). The text lists only checkouts with something to
+from the start of that day; the commits on a remote that is not on a
+self-hosted host are read for the `outside` words too). The text lists only checkouts with something to
 say. A missing checkout is a warning; the exit code is 0 unless the command
 itself failed.
 

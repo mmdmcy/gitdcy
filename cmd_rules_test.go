@@ -1010,3 +1010,61 @@ func TestRulesCmdAScanLeavesAProjectNobodyPushesFromHereAlone(t *testing.T) {
 		t.Fatalf("a checkout that pushes has its remote read: %v", scan)
 	}
 }
+
+func TestRulesCmdAnOutsideWordLeavesOnlyForASelfhostedHost(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, _ := s.repo("app")
+	s.rules("selfhosted = [\"forge.example.com\"]\noutside = [\"laptop-jane\"]\n")
+	s.commit(work, "notes.txt", "backed up from Laptop-Jane tonight\n")
+	head := s.ok(work, "rev-parse", "HEAD")
+	input := fmt.Sprintf("refs/heads/main %s refs/heads/main %s\n", head, rulesZero)
+
+	out := s.gitdcyStdin(work, input, "rules", "check", "--stdin", "--format", "json", "github", "https://github.com/example-org/app.git")
+	if out.code != 1 {
+		t.Fatalf("an outside word does not leave for a public forge: %s", out.text())
+	}
+	v := rulesJSON(t, out)
+	if rulesAt(v, "data", "findings", 0, "kind") != "personal-word" || rulesAt(v, "data", "findings", 0, "place") != "notes.txt:1" {
+		t.Fatal(out.text())
+	}
+	if strings.Contains(strings.ToLower(out.text()), "laptop-jane") {
+		t.Errorf("the word is not printed whole: %s", out.text())
+	}
+
+	out = s.gitdcyStdin(work, input, "rules", "check", "--stdin", "forge", "ssh://git@forge.example.com:2222/team/app.git")
+	if out.code != 0 {
+		t.Errorf("a self-hosted host may get it: %s", out.text())
+	}
+
+	s.rules("selfhosted = [\"forge.example.com\"]\noutside = [\" \"]\n")
+	if out := s.gitdcyStdin(work, input, "rules", "check", "--stdin", "github", "https://github.com/example-org/app.git"); out.code == 0 || !strings.Contains(out.text(), "outside: an empty word") {
+		t.Errorf("an empty outside word is refused: %s", out.text())
+	}
+}
+
+func TestRulesCmdAScanFindsAnOutsideWordOnlyOnAPublicRemote(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, _ := s.repo("app")
+	s.rules("selfhosted = [\"forge.example.com\"]\noutside = [\"laptop-jane\"]\n")
+	s.commit(work, "notes.txt", "backed up from laptop-jane tonight\n")
+	// Pushed to the forge on this device: the word may be there.
+	s.ok(work, "push", "-q", "origin", "main")
+	out := s.gitdcy(s.root, "rules", "scan", "--format", "json", work)
+	if out.code != 0 || rulesLen(rulesAt(rulesJSON(t, out), "data", "checkouts", 0, "pushed_findings")) != 0 {
+		t.Fatalf("a self-hosted remote may hold an outside word: %s", out.text())
+	}
+
+	// The same commit on a public forge's remote (recorded as a push; the
+	// forge itself is never contacted).
+	s.ok(work, "remote", "add", "github", "https://github.com/example-org/app.git")
+	s.ok(work, "update-ref", "-m", "update by push", "refs/remotes/github/main", "HEAD")
+	out = s.gitdcy(s.root, "rules", "scan", "--format", "json", work)
+	v := rulesJSON(t, out)
+	findings := rulesAt(v, "data", "checkouts", 0, "pushed_findings")
+	if rulesLen(findings) != 1 || rulesAt(findings, 0, "kind") != "personal-word" {
+		t.Fatalf("%s", out.text())
+	}
+	if strings.Contains(strings.ToLower(out.stdout), "laptop-jane") {
+		t.Error("not masked")
+	}
+}
