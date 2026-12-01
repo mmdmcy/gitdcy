@@ -1321,7 +1321,7 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 	// A push that leaves the self-hosted hosts is read for the outside
 	// words too.
 	if found.file != nil && url != nil && !remoteSelfhosted(*url, found.file.Selfhosted) {
-		scan.words = append(append([]string{}, scan.words...), found.file.Outside...)
+		scan.wholeWords = found.file.Outside
 	}
 
 	var ranges [][]string

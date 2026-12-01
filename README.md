@@ -348,6 +348,8 @@ allow = []
 # Words that never leave for a host that is not self-hosted: a nickname,
 # device names, the private network's name. A push to a self-hosted host may
 # carry them (the owner's own notes do); any other push is refused for them.
+# Each is matched as a whole word, in any case, so a short one ("jdoe") does
+# not match inside another; binary files are not read for them.
 outside = ["jdoe", "laptop-jane"]
 
 # Words that never go in a commit message, matched in any case and in the

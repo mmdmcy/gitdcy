@@ -86,7 +86,12 @@ type Finding struct {
 // commits.
 type personalConfig struct {
 	words []string
-	allow []string
+	// Words found only as a whole word (letters and digits on neither
+	// side), so a short one does not match inside another: the outside
+	// words on a push that leaves the self-hosted hosts. Not read in binary
+	// files.
+	wholeWords []string
+	allow      []string
 	// Words that never go in a commit message (read in the message alone).
 	messageWords []string
 	// Who may author and commit; none: no identity check.
@@ -407,6 +412,13 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 			for _, f := range personalIn(text, words, allowed) {
 				c.findings = append(c.findings, Finding{Commit: c.short, Place: place, Kind: f.kind, Shown: f.shown})
 			}
+			if path == "" || path != config.rulesFile {
+				for i, word := range config.wholeWords {
+					if word = rustLower(trim(word)); word != "" && wholeWordIn(rustLower(text), word) {
+						c.findings = append(c.findings, Finding{Commit: c.short, Place: place, Kind: findingPersonalWord, Shown: personalMask(findingPersonalWord, word, len(config.words)+i)})
+					}
+				}
+			}
 		}
 		note("author", parts[2])
 		note("committer", parts[3])
@@ -561,3 +573,24 @@ func rustCasedAfter(s string) bool {
 	}
 	return false
 }
+
+// wholeWordIn reports whether word is in text with no letter or digit
+// right before or after it.
+func wholeWordIn(text, word string) bool {
+	for from := 0; ; {
+		at := strings.Index(text[from:], word)
+		if at < 0 {
+			return false
+		}
+		at += from
+		end := at + len(word)
+		before, _ := utf8.DecodeLastRuneInString(text[:at])
+		after, _ := utf8.DecodeRuneInString(text[end:])
+		if (at == 0 || !wordRune(before)) && (end == len(text) || !wordRune(after)) {
+			return true
+		}
+		from = at + 1
+	}
+}
+
+func wordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }

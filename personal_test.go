@@ -57,3 +57,18 @@ func TestPersonalLowercaseIsRusts(t *testing.T) {
 		}
 	}
 }
+
+func TestPersonalWholeWordIsNotFoundInsideAnother(t *testing.T) {
+	for text, want := range map[string]bool{
+		"asked by jo, 2026-11-25": true,
+		"(jo)":                    true,
+		"jo":                      true,
+		"reinstall for joe":       false,
+		"major work":              false,
+		"jo2 and xjo":             false,
+	} {
+		if got := wholeWordIn(text, "jo"); got != want {
+			t.Errorf("%q: %v, want %v", text, got, want)
+		}
+	}
+}

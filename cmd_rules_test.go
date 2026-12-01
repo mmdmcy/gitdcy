@@ -1015,6 +1015,10 @@ func TestRulesCmdAnOutsideWordLeavesOnlyForASelfhostedHost(t *testing.T) {
 	s := newRulesSandbox(t)
 	work, _ := s.repo("app")
 	s.rules("selfhosted = [\"forge.example.com\"]\noutside = [\"laptop-jane\"]\n")
+	s.commit(work, "words.txt", "laptop-janet is another machine\n")
+	if out := s.gitdcyStdin(work, fmt.Sprintf("refs/heads/main %s refs/heads/main %s\n", s.ok(work, "rev-parse", "HEAD"), rulesZero), "rules", "check", "--stdin", "github", "https://github.com/example-org/app.git"); out.code != 0 {
+		t.Fatalf("an outside word is matched as a whole word only: %s", out.text())
+	}
 	s.commit(work, "notes.txt", "backed up from Laptop-Jane tonight\n")
 	head := s.ok(work, "rev-parse", "HEAD")
 	input := fmt.Sprintf("refs/heads/main %s refs/heads/main %s\n", head, rulesZero)

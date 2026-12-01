@@ -429,14 +429,14 @@ func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []strin
 		return nil, nil
 	}
 	revs = append(revs, "--since="+since)
-	commits, err := personalLog(root, revs, "", personalConfig{words: outside, rulesFile: rulesFile}, allowed)
+	commits, err := personalLog(root, revs, "", personalConfig{wholeWords: outside, rulesFile: rulesFile}, allowed)
 	if err != nil {
 		return nil, err
 	}
 	var findings []Finding
 	for _, c := range commits {
 		for _, f := range c.findings {
-			if f.Kind == findingPersonalWord || f.Kind == findingBinaryWord {
+			if f.Kind == findingPersonalWord {
 				f.Commit = c.short
 				findings = append(findings, f)
 			}
