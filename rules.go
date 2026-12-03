@@ -441,6 +441,24 @@ func remoteSelfhosted(url string, selfhosted []string) bool {
 	return remoteAllowed(Push{Kind: pushSelfhosted}, url, selfhosted, sshHostname)
 }
 
+// outsideWordsFor is the outside words a push to url is read for: every
+// one but the repository's own name on that remote (the last part of the
+// URL's path, without ".git"), compared in any case. The URL already
+// carries that name, so the repository naming itself there gives nothing
+// away; the same word is still read for any other remote. The word left
+// out is blanked, so the others keep their place in the list.
+func outsideWordsFor(outside []string, url string) []string {
+	path := trimSuffixes(strings.TrimRight(trim(url), "/\\"), ".git")
+	own := rustLower(path[strings.LastIndexAny(path, "/\\:")+1:])
+	words := make([]string, len(outside))
+	for i, word := range outside {
+		if own == "" || rustLower(trim(word)) != own {
+			words[i] = word
+		}
+	}
+	return words
+}
+
 // remoteAllowed reports whether push lets a push go to url. resolve turns
 // an SSH alias into the host it stands for.
 func remoteAllowed(push Push, url string, selfhosted []string, resolve func(string) (string, bool)) bool {
@@ -1319,9 +1337,9 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 	}
 	scan := found.scanConfig()
 	// A push that leaves the self-hosted hosts is read for the outside
-	// words too.
+	// words too, but for the repository's own name there.
 	if found.file != nil && url != nil && !remoteSelfhosted(*url, found.file.Selfhosted) {
-		scan.wholeWords = found.file.Outside
+		scan.wholeWords = outsideWordsFor(found.file.Outside, *url)
 	}
 
 	var ranges [][]string

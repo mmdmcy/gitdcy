@@ -248,3 +248,33 @@ func TestRulesDatesAreCivilDays(t *testing.T) {
 		}
 	}
 }
+
+func TestRulesOutsideWordsLeaveOutTheRepositorysOwnNameOnThatRemote(t *testing.T) {
+	outside := []string{"jdoe", "Widget", "laptop-jane"}
+	for _, url := range []string{
+		"https://github.com/example-org/widget.git",
+		"https://github.com/example-org/widget",
+		"https://github.com/example-org/WIDGET/",
+		"git@github.com:example-org/widget.git",
+		"git@github.com:widget",
+		"ssh://git@github.com:22/example-org/Widget.git",
+	} {
+		got := outsideWordsFor(outside, url)
+		if strings.Join(got, ",") != "jdoe,,laptop-jane" {
+			t.Errorf("%s: %q", url, got)
+		}
+	}
+	for _, url := range []string{
+		"https://github.com/example-org/app.git",
+		"git@github.com:widget/app.git",
+		"https://github.com/example-org/widget-app.git",
+		"",
+	} {
+		if got := outsideWordsFor(outside, url); strings.Join(got, ",") != "jdoe,Widget,laptop-jane" {
+			t.Errorf("%s keeps every word: %q", url, got)
+		}
+	}
+	if outside[1] != "Widget" {
+		t.Error("the list itself is not changed")
+	}
+}

@@ -1072,3 +1072,63 @@ func TestRulesCmdAScanFindsAnOutsideWordOnlyOnAPublicRemote(t *testing.T) {
 		t.Error("not masked")
 	}
 }
+
+func TestRulesCmdTheRepositorysOwnNameMayLeaveForItsOwnRemoteOnly(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, _ := s.repo("widget")
+	s.rules("selfhosted = [\"forge.example.com\"]\npersonal = [\"Jane Doe\"]\noutside = [\"Widget\", \"laptop-jane\"]\n")
+	s.commit(work, "README.md", "# WIDGET\n\nwidget does one thing.\n")
+	head := s.ok(work, "rev-parse", "HEAD")
+	input := fmt.Sprintf("refs/heads/main %s refs/heads/main %s\n", head, rulesZero)
+	for _, url := range []string{
+		"https://github.com/example-org/widget.git",
+		"https://github.com/example-org/Widget",
+		"git@github.com:example-org/widget.git",
+		"ssh://git@github.com/example-org/widget",
+	} {
+		if out := s.gitdcyStdin(work, input, "rules", "check", "--stdin", "github", url); out.code != 0 {
+			t.Errorf("its own name may go to its own remote %s: %s", url, out.text())
+		}
+	}
+	if out := s.gitdcyStdin(work, input, "rules", "check", "--stdin", "github", "https://github.com/example-org/other.git"); out.code != 1 {
+		t.Errorf("the same word does not go to another repository: %s", out.text())
+	}
+
+	s.commit(work, "notes.txt", "widget, from laptop-jane, by Jane Doe\n")
+	input = fmt.Sprintf("refs/heads/main %s refs/heads/main %s\n", s.ok(work, "rev-parse", "HEAD"), rulesZero)
+	out := s.gitdcyStdin(work, input, "rules", "check", "--stdin", "--format", "json", "github", "https://github.com/example-org/widget.git")
+	if out.code != 1 {
+		t.Fatalf("the other words are still refused: %s", out.text())
+	}
+	findings := rulesAt(rulesJSON(t, out), "data", "findings")
+	if rulesLen(findings) != 2 {
+		t.Fatalf("one personal word and one other outside word: %s", out.text())
+	}
+	for i := 0; i < 2; i++ {
+		if shown, _ := rulesAt(findings, i, "shown").(string); strings.HasPrefix(strings.ToLower(shown), "w") {
+			t.Errorf("its own name is not reported: %s", out.text())
+		}
+	}
+}
+
+func TestRulesCmdAScanLeavesOutTheRepositorysOwnNameOnItsOwnRemoteOnly(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, _ := s.repo("widget")
+	s.rules("selfhosted = [\"forge.example.com\"]\noutside = [\"widget\"]\n")
+	s.commit(work, "README.md", "# Widget\n")
+	s.ok(work, "push", "-q", "origin", "main")
+	s.ok(work, "remote", "add", "github", "git@github.com:example-org/Widget.git")
+	s.ok(work, "update-ref", "-m", "update by push", "refs/remotes/github/main", "HEAD")
+	out := s.gitdcy(s.root, "rules", "scan", "--format", "json", work)
+	if out.code != 0 || rulesLen(rulesAt(rulesJSON(t, out), "data", "checkouts", 0, "pushed_findings")) != 0 {
+		t.Fatalf("its own name on its own remote is no finding: %s", out.text())
+	}
+
+	s.ok(work, "remote", "add", "mirror", "https://github.com/example-org/other.git")
+	s.ok(work, "update-ref", "-m", "update by push", "refs/remotes/mirror/main", "HEAD")
+	out = s.gitdcy(s.root, "rules", "scan", "--format", "json", work)
+	findings := rulesAt(rulesJSON(t, out), "data", "checkouts", 0, "pushed_findings")
+	if rulesLen(findings) != 1 || rulesAt(findings, 0, "kind") != "personal-word" {
+		t.Fatalf("the same word on another repository's remote is found once: %s", out.text())
+	}
+}

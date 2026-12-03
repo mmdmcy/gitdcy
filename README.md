@@ -349,7 +349,11 @@ allow = []
 # device names, the private network's name. A push to a self-hosted host may
 # carry them (the owner's own notes do); any other push is refused for them.
 # Each is matched as a whole word, in any case, so a short one ("jdoe") does
-# not match inside another; binary files are not read for them.
+# not match inside another; binary files are not read for them. The
+# repository's own name on the remote pushed to (the URL's last part, without
+# ".git") is left out for that remote only, which already names it: a
+# repository "widget" may say "widget" on github.com/example-org/widget, and
+# any other repository is still refused for it.
 outside = ["jdoe", "laptop-jane"]
 
 # Words that never go in a commit message, matched in any case and in the
@@ -472,7 +476,8 @@ repository with a public remote), whether git runs the push check there
 (`hook`), and personal data in what already reached a remote since `--since`
 (`pushed_commits`, `pushed_findings`; the last 7 days by default, a bare date
 from the start of that day; the commits on a remote that is not on a
-self-hosted host are read for the `outside` words too). The text lists only checkouts with something to
+self-hosted host are read for the `outside` words too, each remote but for the
+repository's own name on it). The text lists only checkouts with something to
 say. A missing checkout is a warning; the exit code is 0 unless the command
 itself failed.
 

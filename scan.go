@@ -416,29 +416,43 @@ func scanStaleText(f FetchRefused) string {
 }
 
 // scanOutside reads the commits on the checkout's remotes that are not on
-// a self-hosted host for the outside words, from since on. Only those
-// words are reported here: the pass over every remote finds the rest.
+// a self-hosted host for the outside words, from since on, each remote for
+// the words outsideWordsFor gives it (remotes given the same words are read
+// together). Only those words are reported here: the pass over every
+// remote finds the rest.
 func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []string, since, rulesFile string, allowed map[string]bool) ([]Finding, error) {
-	var revs []string
+	var keys []string
+	groups := map[string][]string{}
+	words := map[string][]string{}
 	for _, remote := range remotes {
-		if remote.pushURL != "" && !remoteSelfhosted(remote.pushURL, selfhosted) {
-			revs = append(revs, "--remotes="+remote.name)
+		if remote.pushURL == "" || remoteSelfhosted(remote.pushURL, selfhosted) {
+			continue
 		}
-	}
-	if len(revs) == 0 {
-		return nil, nil
-	}
-	revs = append(revs, "--since="+since)
-	commits, err := personalLog(root, revs, "", personalConfig{wholeWords: outside, rulesFile: rulesFile}, allowed)
-	if err != nil {
-		return nil, err
+		w := outsideWordsFor(outside, remote.pushURL)
+		key := strings.Join(w, "\x00")
+		if _, ok := groups[key]; !ok {
+			keys = append(keys, key)
+			words[key] = w
+		}
+		groups[key] = append(groups[key], "--remotes="+remote.name)
 	}
 	var findings []Finding
-	for _, c := range commits {
-		for _, f := range c.findings {
-			if f.Kind == findingPersonalWord {
-				f.Commit = c.short
-				findings = append(findings, f)
+	seen := map[Finding]bool{}
+	for _, key := range keys {
+		revs := append(groups[key], "--since="+since)
+		commits, err := personalLog(root, revs, "", personalConfig{wholeWords: words[key], rulesFile: rulesFile}, allowed)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range commits {
+			for _, f := range c.findings {
+				if f.Kind == findingPersonalWord {
+					f.Commit = c.short
+					if !seen[f] {
+						seen[f] = true
+						findings = append(findings, f)
+					}
+				}
 			}
 		}
 	}
