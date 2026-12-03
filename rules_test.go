@@ -56,6 +56,32 @@ func TestRulesRemotePrefixesEndAtAPathBoundary(t *testing.T) {
 	}
 }
 
+func TestRulesRemotePrefixesReadAnSSHAliasAsTheHostItStandsFor(t *testing.T) {
+	push := Push{Kind: pushRemotes, Remotes: []string{"github.com/example-org/"}}
+	alias := func(a string) (string, bool) {
+		switch a {
+		case "gh-push":
+			return "github.com", true
+		case "elsewhere":
+			return "evil.example", true
+		}
+		return a, true // ssh -G names an unknown host as itself
+	}
+	for url, want := range map[string]bool{
+		"git@gh-push:example-org/repo.git":      true,
+		"ssh://git@gh-push:22/example-org/repo": true,
+		"git@gh-push:someone/repo.git":          false,
+		"git@elsewhere:example-org/repo.git":    false,
+		"https://gh-push/example-org/repo":      false,
+		"git@github.com:example-org/repo.git":   true,
+		"git@evil.example:example-org/repo.git": false,
+	} {
+		if got := remoteAllowed(push, url, nil, alias); got != want {
+			t.Errorf("%s: %v, want %v", url, got, want)
+		}
+	}
+}
+
 func TestRulesSelfhostedMeansListedHostsLocalPathsAndAliasesToThem(t *testing.T) {
 	hosts := []string{"forge.example.com", "192.0.2.10"}
 	push := Push{Kind: pushSelfhosted}

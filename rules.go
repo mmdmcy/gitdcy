@@ -459,6 +459,13 @@ func outsideWordsFor(outside []string, url string) []string {
 	return words
 }
 
+// rulesSSH reports whether a remote URL goes over SSH, where its host can
+// be an alias in the ssh config: not http, https or git.
+func rulesSSH(url string) bool {
+	lower := strings.ToLower(trim(url))
+	return !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "git://")
+}
+
 // remoteAllowed reports whether push lets a push go to url. resolve turns
 // an SSH alias into the host it stands for.
 func remoteAllowed(push Push, url string, selfhosted []string, resolve func(string) (string, bool)) bool {
@@ -466,8 +473,18 @@ func remoteAllowed(push Push, url string, selfhosted []string, resolve func(stri
 	case pushNowhere:
 		return false
 	case pushRemotes:
+		// An SSH alias is read as the host it stands for, so a rule names
+		// where a push lands (github.com/org/), never a name for it in one
+		// person's ssh config; an alias to another host stays refused.
+		resolved := url
+		if host, ok := rulesHostOf(url); ok && rulesSSH(url) {
+			if name, ok := resolve(host); ok && name != host {
+				_, path, _ := strings.Cut(normalizeURL(url), "/")
+				resolved = "ssh://" + name + "/" + path
+			}
+		}
 		for _, prefix := range push.Remotes {
-			if urlHasPrefix(url, prefix) {
+			if urlHasPrefix(url, prefix) || urlHasPrefix(resolved, prefix) {
 				return true
 			}
 		}
@@ -491,9 +508,7 @@ func remoteAllowed(push Push, url string, selfhosted []string, resolve func(stri
 		if listed[host] {
 			return true
 		}
-		lower := strings.ToLower(trim(url))
-		ssh := !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "git://")
-		if ssh {
+		if rulesSSH(url) {
 			real, ok := resolve(host)
 			return ok && listed[real]
 		}
