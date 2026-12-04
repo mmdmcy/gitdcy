@@ -101,6 +101,9 @@ type personalConfig struct {
 	// the personal words, which it lists itself: the commit that adds a
 	// word would be refused for that word.
 	rulesFile string
+	// The addresses the rules file's rules allow in their own repositories:
+	// allowed in the rules file's own lines too, which list them.
+	rulesFileAllow []string
 }
 
 // personalRulesFile is the rules file at rulesPath as a path inside the
@@ -409,7 +412,17 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 			if path != "" && path == config.rulesFile {
 				words = nil
 			}
-			for _, f := range personalIn(text, words, allowed) {
+			lineAllowed := allowed
+			if path != "" && path == config.rulesFile && len(config.rulesFileAllow) > 0 {
+				lineAllowed = map[string]bool{}
+				for a := range allowed {
+					lineAllowed[a] = true
+				}
+				for _, a := range config.rulesFileAllow {
+					lineAllowed[rustLower(trim(a))] = true
+				}
+			}
+			for _, f := range personalIn(text, words, lineAllowed) {
 				c.findings = append(c.findings, Finding{Commit: c.short, Place: place, Kind: f.kind, Shown: f.shown})
 			}
 			if path == "" || path != config.rulesFile {

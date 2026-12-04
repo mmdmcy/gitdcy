@@ -203,7 +203,7 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 	identities := []string{}
 	if file != nil {
 		rules = file.Hygiene
-		config = personalConfig{words: file.Personal, allow: file.Allow, messageWords: file.MessageWords}
+		config = personalConfig{words: file.Personal, allow: file.Allow, messageWords: file.MessageWords, rulesFileAllow: file.ruleAllows()}
 		identities = append(identities, file.Identities...)
 	}
 	reads := scanParallel(paths, func(given string) *scanRead {

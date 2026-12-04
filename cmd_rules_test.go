@@ -1159,3 +1159,20 @@ func TestRulesCmdARulesOwnAllowHoldsForItsRepositoryAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestRulesCmdTheRulesFileMayHoldTheAddressesItsRulesAllow(t *testing.T) {
+	s := newRulesSandbox(t)
+	fleet := filepath.Join(s.root, "fleet")
+	rulesMkdir(t, fleet)
+	s.ok(s.root, "init", "-q", fleet)
+	s.rules("[[repo]]\nname = \"audits\"\nremotes = [\"forge.example.com/audits\"]\nallow = [\"" + rulesPrivateAddress() + "\"]\n")
+	s.ok(fleet, "add", "repos.toml")
+	s.ok(fleet, "commit", "-qm", "rules")
+	if out := s.gitdcy(fleet, "rules", "check"); out.code != 0 {
+		t.Fatalf("the rules file's own line with a rule's allowed address passes: %s", out.text())
+	}
+	s.commit(fleet, "notes.txt", "mail "+rulesPrivateAddress()+"\n")
+	if out := s.gitdcy(fleet, "rules", "check"); out.code != 1 {
+		t.Fatalf("elsewhere in the rules repository the address is still refused: %s", out.text())
+	}
+}

@@ -227,6 +227,16 @@ type RulesFile struct {
 
 func (*RulesFile) denyUnknownTOML() {}
 
+// ruleAllows is every address the file's rules allow in their own
+// repositories.
+func (f *RulesFile) ruleAllows() []string {
+	var all []string
+	for _, r := range f.Repos {
+		all = append(all, r.Allow...)
+	}
+	return all
+}
+
 func (f *RulesFile) equal(o *RulesFile) bool {
 	if f == nil || o == nil {
 		return f == o
@@ -754,7 +764,7 @@ func (f *rulesFound) sourceText() string {
 func (f *rulesFound) scanConfig() personalConfig {
 	config := personalConfig{}
 	if f.file != nil {
-		config = personalConfig{words: f.file.Personal, allow: f.file.Allow, messageWords: f.file.MessageWords, identities: f.file.Identities}
+		config = personalConfig{words: f.file.Personal, allow: f.file.Allow, messageWords: f.file.MessageWords, identities: f.file.Identities, rulesFileAllow: f.file.ruleAllows()}
 	}
 	// A rule's own identities hold for its repository, also from the copy
 	// in its git folder.
