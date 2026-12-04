@@ -186,6 +186,10 @@ type RepoRule struct {
 	// Who may author and commit what is pushed, in place of the rules
 	// file's identities for this repository.
 	Identities []string `json:"identities,omitempty"`
+	// Private mail addresses that belong in this repository's commits, on
+	// top of the rules file's allow: an address the owner allows here and
+	// nowhere else (a service account's address in a private audit).
+	Allow []string `json:"allow,omitempty"`
 }
 
 func (*RepoRule) denyUnknownTOML() {}
@@ -193,7 +197,8 @@ func (*RepoRule) denyUnknownTOML() {}
 func (r RepoRule) equal(o RepoRule) bool {
 	sameFirst := (r.FirstCommit == nil) == (o.FirstCommit == nil) && (r.FirstCommit == nil || *r.FirstCommit == *o.FirstCommit)
 	return r.Name == o.Name && sameFirst && rulesSameList(r.Remotes, o.Remotes) && r.Push.equal(o.Push) &&
-		rulesSameList(r.Protected, o.Protected) && r.Note == o.Note && rulesSameList(r.Identities, o.Identities)
+		rulesSameList(r.Protected, o.Protected) && r.Note == o.Note && rulesSameList(r.Identities, o.Identities) &&
+		rulesSameList(r.Allow, o.Allow)
 }
 
 // RulesFile is the owner's rules file.
@@ -328,6 +333,11 @@ func (f *RulesFile) validate() error {
 		}
 		if err := identitiesValid("rule "+name+": identities", rule.Identities); err != nil {
 			return err
+		}
+		for _, address := range rule.Allow {
+			if !strings.Contains(trim(address), "@") {
+				return errf("rule %s: allow = \"%s\" is not a mail address", name, address)
+			}
 		}
 	}
 	return nil
@@ -750,6 +760,10 @@ func (f *rulesFound) scanConfig() personalConfig {
 	// in its git folder.
 	if f.rule != nil && len(f.rule.Identities) > 0 {
 		config.identities = f.rule.Identities
+	}
+	// A rule's own allow adds to the file's, for its repository alone.
+	if f.rule != nil && len(f.rule.Allow) > 0 {
+		config.allow = append(append([]string{}, config.allow...), f.rule.Allow...)
 	}
 	if f.file != nil {
 		config.rulesFile = personalRulesFile(f.rulesPath, f.repo.root)

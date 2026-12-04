@@ -374,6 +374,9 @@ protected = ["main"]
 note = "Customer data: it stays on our own forge."
 # This repository's own identities, in place of the list above.
 identities = ["Jane Doe <jane@example.com>", "Sam Roe <sam@example.com>"]
+# Private mail addresses allowed in this repository's commits alone, on top of
+# the file's allow (a service account's address in a private audit).
+allow = ["billing@example.com"]
 ```
 
 `git rev-list --max-parents=0 HEAD` shows a repository's first commit. A rule
@@ -400,7 +403,7 @@ copy of this one repository's rule and the self-hosted host list, so the rule
 holds on a machine without the rules file. When the rules file has a rule for
 the repository it wins, and `gitdcy rules` says when the copy is out of date.
 The copy holds no personal words, message words, allowed addresses or the file's identities
-(a rule's own identities travel with it); without the rules file the check
+(a rule's own identities and allow travel with it); without the rules file the check
 reads for private mail addresses only. An existing pre-push hook is
 moved aside as `pre-push.bak-YYYY-MM-DD` and runs after the check, with the same
 arguments and input. When `core.hooksPath` sends git elsewhere and the hook

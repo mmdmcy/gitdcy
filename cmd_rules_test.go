@@ -1132,3 +1132,30 @@ func TestRulesCmdAScanLeavesOutTheRepositorysOwnNameOnItsOwnRemoteOnly(t *testin
 		t.Fatalf("the same word on another repository's remote is found once: %s", out.text())
 	}
 }
+
+func TestRulesCmdARulesOwnAllowHoldsForItsRepositoryAlone(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, first := s.repo("app")
+	s.commit(work, "audit.txt", "account "+rulesPrivateAddress()+"\n")
+	s.rules(rulesRule(first, `"anywhere"`, ""))
+	if out := s.gitdcy(work, "rules", "check"); out.code != 1 {
+		t.Fatalf("an address not allowed is refused: %s", out.text())
+	}
+	s.rules(rulesRule(first, `"anywhere"`, fmt.Sprintf("allow = [\"%s\"]\n", rulesPrivateAddress())))
+	if out := s.gitdcy(work, "rules", "check"); out.code != 0 {
+		t.Fatalf("the rule's own allow holds for its repository: %s", out.text())
+	}
+	// Another repository, with a root commit of its own.
+	other := filepath.Join(s.root, "other")
+	s.ok(s.root, "init", "-q", other)
+	s.commit(other, "audit.txt", "account "+rulesPrivateAddress()+"\n")
+	if out := s.gitdcy(other, "rules", "check"); out.code != 1 {
+		t.Fatalf("another repository does not get the rule's allow: %s", out.text())
+	}
+	if _, err := rulesParse("[[repo]]\nname = \"a\"\nremotes = [\"x\"]\nallow = [\"nobody\"]\n"); err == nil {
+		file, _ := rulesParse("[[repo]]\nname = \"a\"\nremotes = [\"x\"]\nallow = [\"nobody\"]\n")
+		if err := file.validate(); err == nil || !strings.Contains(err.Error(), "not a mail address") {
+			t.Errorf("an allow entry without @ is refused: %v", err)
+		}
+	}
+}
