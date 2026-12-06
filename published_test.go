@@ -3,7 +3,8 @@
 package main
 
 // The push check leaves out what the remote pushed to has already: the
-// commits its own remote-tracking refs reach. Real repositories in a sandbox; nothing is pushed
+// commits its own remote-tracking refs reach, and a commit it holds under
+// another id (a rebase). Real repositories in a sandbox; nothing is pushed
 // anywhere but the sandbox's own bare repositories.
 
 import (
@@ -97,5 +98,68 @@ func TestPublishedAPrivateRemotesCommitsAreStillReadForAPublicOne(t *testing.T) 
 	s.ok(work, "remote", "set-url", "--push", "private", filepath.Join(s.root, "app-forge.git"))
 	if out := s.checkPush(work, "private", "main", rulesZero); out.code != 1 {
 		t.Fatalf("refs fetched from elsewhere are not the destination's: %s", out.text())
+	}
+}
+
+func TestPublishedARebasedForeignCommitPassesOnlyWithTheSamePatch(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, _ := s.repo("fork")
+	s.rules("identities = [\"Test <test@example.com>\"]\n")
+	s.ok(work, "push", "-q", "origin", "main")
+	s.ok(work, "switch", "-q", "-c", "pr")
+	s.commit(work, "feature.txt", "feature\n")
+	// The maintainer's commit on the pull request, already on origin.
+	s.commitAs(work, publishedStranger(), "feature.txt", "feature\nby the maintainer\n")
+	s.ok(work, "push", "-q", "origin", "pr")
+	s.ok(work, "switch", "-q", "main")
+	s.commit(work, "other.txt", "other\n")
+	s.ok(work, "push", "-q", "origin", "main")
+	s.ok(work, "fetch", "-q", "origin")
+	remotePr := s.ok(work, "rev-parse", "origin/pr")
+	s.ok(work, "switch", "-q", "pr")
+	s.ok(work, "rebase", "-q", "main")
+
+	out := s.checkPush(work, "origin", "pr", remotePr)
+	if out.code != 0 {
+		t.Fatalf("the maintainer's commit, rebased with the same patch, is on origin already: %s", out.text())
+	}
+
+	// Rebased by someone else: the committer is new, and read.
+	s.ok(work, "branch", "-q", "rebased", "HEAD")
+	s.gitEnv(work, publishedStranger()[4:], "commit", "-q", "--amend", "--no-edit")
+	out = s.checkPush(work, "origin", "pr", remotePr)
+	found, _ := rulesAt(rulesJSON(t, out), "data", "findings").([]any)
+	if out.code != 1 || len(found) == 0 {
+		t.Fatalf("a new committer is read: %s", out.text())
+	}
+	for _, f := range found {
+		if rulesAt(f, "place") != "committer" {
+			t.Errorf("only the committer is new: %s", out.text())
+		}
+	}
+
+	// A changed patch is new, and its author is read.
+	s.ok(work, "reset", "-q", "--hard", "rebased")
+	rulesWrite(t, filepath.Join(work, "feature.txt"), "feature\nby the maintainer, changed\n")
+	s.ok(work, "add", "feature.txt")
+	s.ok(work, "commit", "-q", "--amend", "--no-edit")
+	out = s.checkPush(work, "origin", "pr", remotePr)
+	if out.code != 1 || rulesAt(rulesJSON(t, out), "data", "findings", 0, "place") != "author" {
+		t.Fatalf("a foreign commit with a changed patch is refused: %s", out.text())
+	}
+
+	// A changed message is new too.
+	s.ok(work, "reset", "-q", "--hard", "rebased")
+	s.ok(work, "commit", "-q", "--amend", "-m", "reworded")
+	if out := s.checkPush(work, "origin", "pr", remotePr); out.code != 1 {
+		t.Fatalf("a foreign commit with a changed message is refused: %s", out.text())
+	}
+
+	// A new foreign commit is refused.
+	s.ok(work, "reset", "-q", "--hard", "rebased")
+	s.commitAs(work, publishedStranger(), "new.txt", "new\n")
+	out = s.checkPush(work, "origin", "pr", remotePr)
+	if out.code != 1 || !strings.Contains(out.stdout, "Up Stream") {
+		t.Fatalf("a new foreign commit is refused: %s", out.text())
 	}
 }

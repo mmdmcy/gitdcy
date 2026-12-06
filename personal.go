@@ -512,7 +512,10 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 
 // personalScanCommits reads the commits in rng (git log syntax) for
 // personal data; it returns how many commits were read and what was found.
-func personalScanCommits(repo string, rng []string, config personalConfig) (int, []Finding, error) {
+// Of a commit in republished (its patch, author and message are on the
+// destination already, under another id) only the committer is new, and
+// only its findings count.
+func personalScanCommits(repo string, rng []string, config personalConfig, republished map[string]bool) (int, []Finding, error) {
 	// An identity allowed to author is no personal data in a commit either.
 	allow := append([]string{}, config.allow...)
 	for _, entry := range config.identities {
@@ -525,7 +528,11 @@ func personalScanCommits(repo string, rng []string, config personalConfig) (int,
 	}
 	var findings []Finding
 	for _, c := range commits {
-		findings = append(findings, c.findings...)
+		for _, f := range c.findings {
+			if !republished[c.id] || f.Place == "committer" {
+				findings = append(findings, f)
+			}
+		}
 	}
 	return len(commits), findings, nil
 }

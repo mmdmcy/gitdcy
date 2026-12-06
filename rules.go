@@ -1427,7 +1427,11 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 	commits := 0
 	var findings []Finding
 	for i := range ranges {
-		n, more, err := personalScanCommits(repo.root, ranges[i], scan)
+		republished, err := publishedPatches(repo.root, ranges[i], published, locals[i])
+		n, more := 0, []Finding(nil)
+		if err == nil {
+			n, more, err = personalScanCommits(repo.root, ranges[i], scan, republished)
+		}
 		if err != nil {
 			if !request.HasRefs || !strings.Contains(ranges[i][0], "..") {
 				return nil, err
@@ -1435,7 +1439,10 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 			// The remote's commit is not here (not fetched): read what the
 			// destination's refs do not reach.
 			ranges[i] = rulesOnNoRemote(locals[i], published)
-			if n, more, err = personalScanCommits(repo.root, ranges[i], scan); err != nil {
+			if republished, err = publishedPatches(repo.root, ranges[i], published, locals[i]); err != nil {
+				return nil, err
+			}
+			if n, more, err = personalScanCommits(repo.root, ranges[i], scan, republished); err != nil {
 				return nil, err
 			}
 		}
