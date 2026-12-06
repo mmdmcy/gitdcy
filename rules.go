@@ -1319,8 +1319,19 @@ func rulesIsZero(sha string) bool {
 	return sha != "" && strings.Trim(sha, "0") == ""
 }
 
-func rulesOnNoRemote(local string) []string {
-	return []string{local, "--not", "--remotes"}
+// rulesOnNoRemote is the commits from local that published (the
+// destination's own refs, publishedRefs) does not reach; with none known,
+// every commit from local.
+func rulesOnNoRemote(local string, published []string) []string {
+	return rulesNotOn([]string{local}, published)
+}
+
+// rulesNotOn is rng without the commits published reaches.
+func rulesNotOn(rng, published []string) []string {
+	if len(published) == 0 {
+		return rng
+	}
+	return append(append(append([]string{}, rng...), "--not"), published...)
 }
 
 // rulesIdentityReason is the refusal of n authors or committers the rules
@@ -1381,7 +1392,11 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 		scan.wholeWords = outsideWordsFor(found.file.Outside, *url)
 	}
 
+	// What the destination has already is not read again.
+	published := publishedRefs(repo, remote, url)
 	var ranges [][]string
+	// The commit each range ends at.
+	var locals []string
 	var branches []string
 	if request.HasRefs {
 		for _, pushed := range request.Refs {
@@ -1393,13 +1408,15 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 				continue // a deletion carries no commits
 			}
 			if rulesIsZero(pushed.RemoteSha) {
-				ranges = append(ranges, rulesOnNoRemote(pushed.LocalSha))
+				ranges = append(ranges, rulesOnNoRemote(pushed.LocalSha, published))
 			} else {
-				ranges = append(ranges, []string{pushed.RemoteSha + ".." + pushed.LocalSha})
+				ranges = append(ranges, rulesNotOn([]string{pushed.RemoteSha + ".." + pushed.LocalSha}, published))
 			}
+			locals = append(locals, pushed.LocalSha)
 		}
 	} else {
 		ranges = append(ranges, personalDefaultRange(repo.root))
+		locals = append(locals, "HEAD")
 		if out, err := gitOutput(repo.root, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
 			if branch := trim(out); branch != "" {
 				branches = append(branches, branch)
@@ -1412,13 +1429,12 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 	for i := range ranges {
 		n, more, err := personalScanCommits(repo.root, ranges[i], scan)
 		if err != nil {
-			if len(ranges[i]) != 1 || !strings.Contains(ranges[i][0], "..") {
+			if !request.HasRefs || !strings.Contains(ranges[i][0], "..") {
 				return nil, err
 			}
-			// The remote's commit is not here (not fetched): read what is on
-			// no remote.
-			local := ranges[i][0][strings.LastIndex(ranges[i][0], "..")+2:]
-			ranges[i] = rulesOnNoRemote(local)
+			// The remote's commit is not here (not fetched): read what the
+			// destination's refs do not reach.
+			ranges[i] = rulesOnNoRemote(locals[i], published)
 			if n, more, err = personalScanCommits(repo.root, ranges[i], scan); err != nil {
 				return nil, err
 			}
