@@ -440,6 +440,16 @@ gives the way forward, and offers no way around it: a refusal is a question for
 the repository's owner. Remote URLs are shown without user, password or port. A
 missing gitdcy refuses the push too, so a rule is never skipped in silence.
 
+What the remote pushed to has already is not read again. That is the commits
+its own remote-tracking refs reach (`--remotes=REMOTE`), never another remote's:
+a commit on a private remote is still read before it goes to a public one. The
+remote's fetch and push URLs must be the same; a push to a URL no remote has
+reads every commit it sends. A commit with the same patch (`git patch-id
+--stable`), author and message as one of the remote's commits that the pushed
+commit does not reach (a rebased pull request, a co-author's commit among it) is
+read for its committer alone. A changed patch or message makes it a new commit,
+read whole.
+
 Exit codes: 0 when the push may go, 1 when it is refused or the command failed.
 With `--format json` the result is the `gitdcy.response.v1` envelope
 (operations `rules`, `rules.install`, `rules.check`, `rules.scan`), errors
@@ -493,8 +503,8 @@ the same as a full read gives. A change to the rules file, to the repository's
 own git identities or to gitdcy itself reads every commit in the window again,
 and so does a rewritten history (a force push), whose commits have new ids. The
 file holds commit ids and what was found, masked as a scan shows it; removing it
-costs one full read. `rules check`, the push check, always reads every commit a
-push sends.
+costs one full read. `rules check`, the push check, reads every commit a push
+sends that the remote does not have already, with no cache.
 
 ### No dirty dishes
 
