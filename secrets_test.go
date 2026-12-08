@@ -48,7 +48,10 @@ func secretCases() []struct {
 			[]string{secretJoin("sb_", "publishable_", secretFill(secretAlnum, 31)), secretJoin("sb_", "secret_", "short")}},
 		{"GitHub token",
 			[]string{secretJoin("gh", "p_", secretFill(secretAlnum, 36)), secretJoin("gh", "s_", secretFill(secretAlnum, 36)), secretJoin("gh", "o_", secretFill(secretAlnum, 36))},
-			[]string{secretJoin("gh", "p_", secretFill(secretAlnum, 20)), secretJoin("gh", "x_", secretFill(secretAlnum, 36)), secretJoin("xgh", "p_", secretFill(secretAlnum, 36))}},
+			[]string{secretJoin("gh", "p_", secretFill(secretAlnum, 20)), secretJoin("gh", "x_", secretFill(secretAlnum, 36)), secretJoin("xgh", "p_", secretFill(secretAlnum, 36)),
+				// An alphabet written in order is a test's stand-in.
+				secretJoin("gh", "p_", "abcdefghijklmnopqrstuvwxyz", "0123456789"),
+				secretJoin("gh", "p_", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghij")}},
 		{"GitHub fine-grained token",
 			[]string{secretJoin("github", "_pat_", secretFill(secretAlnum, 22), "_", secretFill(secretAlnum, 59))},
 			[]string{secretJoin("github", "_pat_", secretFill(secretAlnum, 30))}},

@@ -116,7 +116,27 @@ func secretPlaceholder(value string) bool {
 	for i := 0; i < len(body); i++ {
 		distinct[body[i]] = true
 	}
-	return len(distinct) < 6
+	if len(distinct) < 6 {
+		return true
+	}
+	return secretRun(body)
+}
+
+// secretRun reports whether a value is mostly an alphabet written in order
+// ("abcdef...xyz0123456789", "ABC...", "0123..."), as a test's or a
+// document's stand-in is: three steps in four go to the next character. A
+// real token's characters are random, so one step in sixty or so does.
+func secretRun(body string) bool {
+	if len(body) < 8 {
+		return false
+	}
+	next := 0
+	for i := 1; i < len(body); i++ {
+		if body[i] == body[i-1]+1 {
+			next++
+		}
+	}
+	return next*4 >= (len(body)-1)*3
 }
 
 // secretMask shows a token as its first six characters, an ellipsis and its
