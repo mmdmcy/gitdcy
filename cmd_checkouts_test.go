@@ -422,6 +422,29 @@ func TestCheckoutsARewrittenUpstreamIsFollowedOnlyWhenNothingOfTheCheckoutsOwnIs
 	if got := s.ok(followed, "rev-parse", "HEAD"); got != old {
 		t.Fatal("reading moved the checkout")
 	}
+	// A checkout copied or restored from a backup: each file is a new one
+	// on disk with the same content and time, so the index's record of it
+	// no longer matches, though nothing changed; following still works.
+	for _, name := range []string{"README", "secret.txt"} {
+		path := filepath.Join(followed, name)
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, info.Mode()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for path, want := range map[string]string{
 		"~/code/app1": "main has 1 commit(s) of its own that never reached the remote",
 		"~/code/app2": "1 local change(s) to tracked files",

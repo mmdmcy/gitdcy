@@ -399,6 +399,12 @@ func checkoutsFollow(dir, given, branch string, rw *checkoutsRewrite) error {
 		if err != nil {
 			return err
 		}
+		// The index's file times first, as git status does: a checkout
+		// copied or restored from a backup has every file "not uptodate"
+		// to reset --keep, though none changed (a copied clone refused).
+		// Exit 1 only names files that do differ, which reset --keep then
+		// refuses itself.
+		_, _ = gitOutput(dir, "update-index", "-q", "--refresh")
 		if _, err := gitOutput(dir, "reset", "--quiet", "--keep", b.target); err != nil {
 			return wrapf(err, "move %s to %s", b.Branch, b.Upstream)
 		}
