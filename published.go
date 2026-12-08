@@ -1,14 +1,70 @@
 package main
 
 // What the remote a push goes to has already, so the push check does not
-// read it again: the commits its own remote-tracking refs reach, and
-// commits it holds under another id (the same patch, author and message:
-// a rebase).
+// read it again: the commits its own remote-tracking refs reach, the
+// commits the push's remote ids and the destination's advertised refs
+// reach, and commits it holds under another id (the same patch, author and
+// message: a rebase).
 
 import (
 	"os/exec"
 	"strings"
+	"time"
 )
+
+// publishedAskTimeout is how long the push check waits for the
+// destination's refs; without them the check still runs, and reads more.
+const publishedAskTimeout = 20 * time.Second
+
+// publishedAdvertised is the ids the destination at url advertises (git
+// ls-remote), nil when it does not answer in time. A url starting with
+// "-" is not asked: it would be read as an option.
+func publishedAdvertised(root, url string) []string {
+	if url == "" || strings.HasPrefix(url, "-") {
+		return nil
+	}
+	cmd := gitCommand(root, "ls-remote", "--", url)
+	setEnv(cmd, "GIT_TERMINAL_PROMPT", "0")
+	out, err := runBounded(cmd, 64<<20, publishedAskTimeout)
+	if err != nil || !out.success() {
+		return nil
+	}
+	var ids []string
+	for _, line := range lines(lossy(out.Stdout)) {
+		if id, _, ok := strings.Cut(trim(line), "\t"); ok && rulesIsSha(id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// publishedHere is, of ids, the commits and tags this repository has, each
+// once. An id that is not here excludes nothing git can read.
+func publishedHere(root string, ids []string) []string {
+	seen := map[string]bool{}
+	var ask []string
+	for _, id := range ids {
+		if rulesIsSha(id) && !rulesIsZero(id) && !seen[id] {
+			seen[id] = true
+			ask = append(ask, id)
+		}
+	}
+	if len(ask) == 0 {
+		return nil
+	}
+	out, err := runGit(withStdin(gitCommand(root, "cat-file", "--batch-check=%(objectname) %(objecttype)"),
+		strings.Join(ask, "\n")+"\n"))
+	if err != nil {
+		return nil
+	}
+	var here []string
+	for _, line := range lines(lossy(out.Stdout)) {
+		if id, kind, ok := strings.Cut(trim(line), " "); ok && (kind == "commit" || kind == "tag") {
+			here = append(here, id)
+		}
+	}
+	return here
+}
 
 // publishedRefs is the rev-list argument for the commits the destination
 // already has: that remote's own remote-tracking refs (--remotes=NAME),

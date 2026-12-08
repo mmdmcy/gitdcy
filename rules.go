@@ -1319,19 +1319,31 @@ func rulesIsZero(sha string) bool {
 	return sha != "" && strings.Trim(sha, "0") == ""
 }
 
-// rulesOnNoRemote is the commits from local that published (the
-// destination's own refs, publishedRefs) does not reach; with none known,
-// every commit from local.
-func rulesOnNoRemote(local string, published []string) []string {
-	return rulesNotOn([]string{local}, published)
-}
-
 // rulesNotOn is rng without the commits published reaches.
 func rulesNotOn(rng, published []string) []string {
 	if len(published) == 0 {
 		return rng
 	}
 	return append(append(append([]string{}, rng...), "--not"), published...)
+}
+
+// rulesRangeText is rng as shown: the ids after --not (what the
+// destination has) counted, not listed.
+func rulesRangeText(rng []string) string {
+	var words []string
+	ids, not := 0, false
+	for _, word := range rng {
+		if not && rulesIsSha(word) {
+			ids++
+			continue
+		}
+		not = not || word == "--not"
+		words = append(words, word)
+	}
+	if ids > 0 {
+		words = append(words, fmt.Sprintf("(%d id(s) the destination has)", ids))
+	}
+	return strings.Join(words, " ")
 }
 
 // rulesIdentityReason is the refusal of n authors or committers the rules
@@ -1399,19 +1411,34 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 	var locals []string
 	var branches []string
 	if request.HasRefs {
+		// The ids the destination has that are here too: every remote id
+		// the push was given and every ref the destination advertises.
+		var theirs []string
+		sends := false
+		for _, pushed := range request.Refs {
+			theirs = append(theirs, pushed.RemoteSha)
+			sends = sends || !rulesIsZero(pushed.LocalSha)
+		}
+		if sends && url != nil {
+			theirs = append(theirs, publishedAdvertised(repo.root, *url)...)
+		}
+		theirs = publishedHere(repo.root, theirs)
+		has := map[string]bool{}
+		for _, id := range theirs {
+			has[id] = true
+		}
+		exclude := append(append([]string{}, published...), theirs...)
 		for _, pushed := range request.Refs {
 			if branch, ok := strings.CutPrefix(pushed.RemoteRef, "refs/heads/"); ok {
 				// A deletion writes to the branch too.
 				branches = append(branches, branch)
 			}
-			if rulesIsZero(pushed.LocalSha) {
-				continue // a deletion carries no commits
+			// A deletion carries no commits, and a commit the destination
+			// has is not new.
+			if rulesIsZero(pushed.LocalSha) || has[pushed.LocalSha] {
+				continue
 			}
-			if rulesIsZero(pushed.RemoteSha) {
-				ranges = append(ranges, rulesOnNoRemote(pushed.LocalSha, published))
-			} else {
-				ranges = append(ranges, rulesNotOn([]string{pushed.RemoteSha + ".." + pushed.LocalSha}, published))
-			}
+			ranges = append(ranges, rulesNotOn([]string{pushed.LocalSha}, exclude))
 			locals = append(locals, pushed.LocalSha)
 		}
 	} else {
@@ -1428,23 +1455,12 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 	var findings []Finding
 	for i := range ranges {
 		republished, err := publishedPatches(repo.root, ranges[i], published, locals[i])
-		n, more := 0, []Finding(nil)
-		if err == nil {
-			n, more, err = personalScanCommits(repo.root, ranges[i], scan, republished)
-		}
 		if err != nil {
-			if !request.HasRefs || !strings.Contains(ranges[i][0], "..") {
-				return nil, err
-			}
-			// The remote's commit is not here (not fetched): read what the
-			// destination's refs do not reach.
-			ranges[i] = rulesOnNoRemote(locals[i], published)
-			if republished, err = publishedPatches(repo.root, ranges[i], published, locals[i]); err != nil {
-				return nil, err
-			}
-			if n, more, err = personalScanCommits(repo.root, ranges[i], scan, republished); err != nil {
-				return nil, err
-			}
+			return nil, err
+		}
+		n, more, err := personalScanCommits(repo.root, ranges[i], scan, republished)
+		if err != nil {
+			return nil, err
 		}
 		commits += n
 		findings = append(findings, more...)
@@ -1547,7 +1563,7 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 	}
 	parts := make([]string, len(ranges))
 	for i, r := range ranges {
-		parts[i] = strings.Join(r, " ")
+		parts[i] = rulesRangeText(r)
 	}
 	report := &CheckReport{
 		Repository:        repo.root,
