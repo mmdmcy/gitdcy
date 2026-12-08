@@ -373,3 +373,140 @@ func TestCheckoutsRulesUpdatesTheCheckoutHoldingTheRulesFile(t *testing.T) {
 		t.Fatalf("%v %s%s", ok, out, errText)
 	}
 }
+
+// A history rewritten on the remote (a force push after taking data out
+// with git-filter-repo) is followed where that loses nothing, and left with
+// the reason and the command where it would (2026-12-08: four clones on two
+// devices had to be cloned again by hand).
+func TestCheckoutsARewrittenUpstreamIsFollowedOnlyWhenNothingOfTheCheckoutsOwnIsLost(t *testing.T) {
+	s := newCheckoutsSandbox(t)
+	seed, clones := s.upstream(4)
+	followed, own, changed, stashed := clones[0], clones[1], clones[2], clones[3]
+	s.commit(seed, "secret.txt", "personal\n")
+	s.ok(seed, "push", "-q")
+	s.ok(seed, "push", "-q", "origin", "main:topic")
+	for _, clone := range clones {
+		s.ok(clone, "pull", "-q", "--ff-only")
+	}
+	old := s.ok(seed, "rev-parse", "HEAD")
+	s.ok(followed, "config", "fetch.prune", "true")
+	s.ok(followed, "branch", "-q", "--track", "topic", "origin/topic")
+	write := func(dir, name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(followed, ".env", "TOKEN=local\n")
+	ownHead := s.commit(own, "MINE", "mine\n")
+	write(changed, "README", "my own edit\n")
+	write(stashed, "README", "stashed edit\n")
+	s.ok(stashed, "stash", "-q")
+
+	// The rewrite: secret.txt out of the history, ignored from now on.
+	s.ok(seed, "rm", "-q", "--cached", "secret.txt")
+	write(seed, ".gitignore", "secret.txt\n.env\n")
+	s.ok(seed, "add", ".gitignore")
+	s.ok(seed, "commit", "-q", "--amend", "-m", "README only")
+	s.ok(seed, "push", "-q", "--force", "origin", "main")
+	s.ok(seed, "push", "-q", "origin", "--delete", "topic")
+	rewritten := s.ok(seed, "rev-parse", "HEAD")
+
+	paths := []string{"~/code/app0", "~/code/app1", "~/code/app2", "~/code/app3"}
+	look := s.json(append([]string{"checkouts", "--format", "json"}, paths...)...)
+	c := checkoutsByPath(t, look, "~/code/app0")
+	if c["state"] != "rewritten" || !strings.Contains(c["detail"].(string), "checkouts update follows it: main to origin/main") ||
+		!strings.Contains(c["detail"].(string), "deletes branch topic") {
+		t.Fatalf("%v", c)
+	}
+	if got := s.ok(followed, "rev-parse", "HEAD"); got != old {
+		t.Fatal("reading moved the checkout")
+	}
+	for path, want := range map[string]string{
+		"~/code/app1": "main has 1 commit(s) of its own that never reached the remote",
+		"~/code/app2": "1 local change(s) to tracked files",
+		"~/code/app3": "a stash",
+	} {
+		c := checkoutsByPath(t, look, path)
+		if c["state"] != "rewritten-left" || !strings.Contains(c["detail"].(string), want) {
+			t.Fatalf("%s: %v", path, c)
+		}
+	}
+	left := checkoutsByPath(t, look, "~/code/app1")["rewrite"].(map[string]any)
+	if command := left["command"].(string); !strings.HasPrefix(command, "git -C ~/code/app1 rebase --onto origin/main ") ||
+		!strings.HasSuffix(command, " main") {
+		t.Fatal(command)
+	}
+	// Without --prune the remote-tracking ref of the deleted branch stays,
+	// and is named as still holding the old history.
+	if refs := fmt.Sprint(left["old_refs"]); refs != "[refs/heads/main refs/remotes/origin/topic]" {
+		t.Fatalf("%v", refs)
+	}
+
+	after := s.json(append([]string{"checkouts", "update", "--format", "json"}, paths...)...)
+	c = checkoutsByPath(t, after, "~/code/app0")
+	if c["state"] != "followed" || c["updated"] != true || !strings.Contains(c["detail"].(string), "deleted branch topic") {
+		t.Fatalf("%v", c)
+	}
+	if got := s.ok(followed, "rev-parse", "HEAD"); got != rewritten {
+		t.Fatalf("at %s, want %s", got, rewritten)
+	}
+	for name, want := range map[string]string{".env": "TOKEN=local\n", "secret.txt": "personal\n"} {
+		if got, err := os.ReadFile(filepath.Join(followed, name)); err != nil || string(got) != want {
+			t.Fatalf("%s: %q %v", name, got, err)
+		}
+	}
+	if got := s.ok(followed, "status", "--porcelain"); got != "" {
+		t.Fatalf("status %q", got)
+	}
+	if got := s.ok(followed, "for-each-ref", "--contains", old); got != "" {
+		t.Fatalf("refs still hold the old history: %s", got)
+	}
+	if got := s.ok(followed, "push", "--dry-run", "--porcelain", "origin", "main"); !strings.Contains(got, "[up to date]") {
+		t.Fatal(got)
+	}
+	bundles, _ := filepath.Glob(filepath.Join(s.home(), "code/app0.pre-rewrite-*.bundle"))
+	if len(bundles) != 1 || c["rewrite"].(map[string]any)["bundle"] != "~/code/"+filepath.Base(bundles[0]) {
+		t.Fatalf("%v %v", bundles, c["rewrite"])
+	}
+	if heads := s.ok(followed, "bundle", "list-heads", bundles[0]); !strings.Contains(heads, old) {
+		t.Fatalf("the bundle lacks the old history: %s", heads)
+	}
+	for _, path := range []string{"~/code/app1", "~/code/app2", "~/code/app3"} {
+		if c := checkoutsByPath(t, after, path); c["state"] != "rewritten-left" || c["updated"] != false {
+			t.Fatalf("%s: %v", path, c)
+		}
+	}
+	if got := s.ok(own, "rev-parse", "HEAD"); got != ownHead {
+		t.Fatal("the checkout with a commit of its own moved")
+	}
+	if got := s.ok(changed, "rev-parse", "HEAD"); got != old {
+		t.Fatal("the checkout with local changes moved")
+	}
+	if data, _ := os.ReadFile(filepath.Join(changed, "README")); string(data) != "my own edit\n" {
+		t.Fatalf("README is %q", data)
+	}
+	if got := s.ok(stashed, "rev-parse", "HEAD"); got != old {
+		t.Fatal("the checkout with a stash moved")
+	}
+
+	// Followed, it is an ordinary checkout again: up to date, then
+	// fast-forwarded, then diverged with a commit of its own, whatever its
+	// reflogs still say about the rewrite.
+	if c := checkoutsByPath(t, s.json("checkouts", "--format", "json", "~/code/app0"), "~/code/app0"); c["state"] != "current" || c["rewrite"] != nil {
+		t.Fatalf("%v", c)
+	}
+	newest := s.commit(seed, "NEWS", "one\n")
+	s.ok(seed, "push", "-q")
+	c = checkoutsByPath(t, s.json("checkouts", "update", "--format", "json", "~/code/app0"), "~/code/app0")
+	if c["state"] != "current" || c["updated"] != true || s.ok(followed, "rev-parse", "HEAD") != newest {
+		t.Fatalf("%v", c)
+	}
+	s.commit(followed, "MINE", "mine\n")
+	s.commit(seed, "NEWS", "two\n")
+	s.ok(seed, "push", "-q")
+	c = checkoutsByPath(t, s.json("checkouts", "update", "--format", "json", "~/code/app0"), "~/code/app0")
+	if c["state"] != "diverged" || c["updated"] != false || c["rewrite"] != nil {
+		t.Fatalf("%v", c)
+	}
+}

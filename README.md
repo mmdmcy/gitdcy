@@ -562,7 +562,8 @@ whole scan whether GitHub could be asked (`known`, `unknown` with
 
 `gitdcy checkouts [PATH...]` fetches each checkout's upstream and says where
 it stands: `current`, `behind` (with the newest upstream commit), `ahead`,
-`diverged`, `changed` (local changes only), `missing`, `no-upstream` or `error`.
+`diverged`, `changed` (local changes only), `rewritten`, `rewritten-left`,
+`followed`, `missing`, `no-upstream` or `error`.
 Without paths it reads every repository in the workspace. `--no-fetch` shows
 what the last fetch knew, for a view that refreshes often.
 
@@ -595,7 +596,7 @@ path: `path`, `state`, `branch`, `tracking_branch`, `remote` (without user,
 password or port), `behind`, `ahead`, `changed`, `files` (each changed path with
 its two-letter `git status --porcelain` code; names only, never contents),
 `head` and `upstream` (`hash date subject`), `head_time` (Unix seconds),
-`updated`, `fetch_error` and `detail`. A missing checkout, an error or a failed
+`updated`, `fetch_error`, `detail` and `rewrite` (below). A missing checkout, an error or a failed
 fetch is also a warning, and makes the outcome `partial`. The exit code is 0
 unless the command itself failed.
 
@@ -636,6 +637,49 @@ gitdcy checkouts --no-fetch --facts --format json -- /abs/path/to/repo
 A tool that keeps checkouts level on several devices runs this on each one
 (`--facts` when it moves or retires work), and GUITboard reads it for its
 picture when GitDCY is installed.
+
+### A rewritten upstream
+
+A history rewritten on the remote (a force push, as after taking data out with
+git-filter-repo) leaves every clone with the old commits, and the next pull
+and push would bring them back. A checkout is `rewritten` when a fetch
+force-updated a remote-tracking ref (its reflog says `forced-update`; the old
+value is an old tip) and a local branch has commits beyond its upstream that
+an old tip holds. `checkouts update` follows it when all of these hold: no
+local changes to tracked files, no stash, no other worktree, and no local
+branch with commits of its own (commits on no remote-tracking ref and in no
+old tip). Following:
+
+1. writes every branch, tag and old tip to `NAME.pre-rewrite-YYYY-MM-DD.bundle`
+   beside the checkout (`-2`, `-3` when the name is taken), outside the
+   working tree;
+2. moves the checked-out branch to its upstream's new tip with
+   `git reset --keep`, and other branches on the old history with
+   `git update-ref`;
+3. deletes a branch that is all old history only when the remote branch it
+   follows is gone; any other branch on the old history is kept and named;
+4. keeps untracked and ignored files; a file the rewritten history no longer
+   has stays in the folder when that history ignores it (an `.env` taken out
+   of the history), and otherwise leaves the folder, named in `removed`, its
+   content in the bundle. A file the rewritten history adds that is here
+   untracked or ignored makes it `rewritten-left`, since `reset --keep` would
+   overwrite an ignored file.
+
+Nothing runs gc or expires a reflog: the old objects stay in the repository,
+reachable from no ref that a push sends. A ref that still holds an old tip
+afterwards (a remote-tracking ref of a remote branch that is gone, a kept
+branch, a tag) is named in `old_refs`; `git fetch --prune` clears the first
+kind. Without a safe follow the state is `rewritten-left`, the checkout is not
+touched, and the detail gives the reasons and the command a person runs: a
+`git rebase --onto` that moves only the branch's own commits, or
+`git reset --keep` for local changes or a stash. After a follow the state is
+`followed` (`updated` true); the next read says `current`. A repository
+without reflog files (the reftable backend) is read as before.
+
+In `--format json`, `rewrite` is null, or holds `branches` (each `branch`,
+`upstream`, `own` commits and `action`: `follow`, `delete` or `keep`), `left`
+(the reasons; empty when update follows it), `command`, `bundle`, `removed`
+and `old_refs`.
 
 ## Relate
 

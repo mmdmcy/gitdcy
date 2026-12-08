@@ -28,9 +28,19 @@ func checkoutsCommand() *cliCmd {
   gitdcy checkouts update --rules          the checkout holding the rules file in use
 
 States: current, behind, ahead, diverged, changed (local changes only),
-missing, no-upstream, error. update fast-forwards only a checkout that is
-behind with no local changes and no local commits; it never makes a merge
-commit, rebases, forces or touches local changes. A leading ~/ is your home,
+rewritten, rewritten-left, followed, missing, no-upstream, error. update
+fast-forwards only a checkout that is behind with no local changes and no
+local commits; it never makes a merge commit, rebases, forces or touches
+local changes.
+
+rewritten: the upstream's history was rewritten (a force push) and the
+checkout holds only commits the remote had; update follows it: the old
+history goes to NAME.pre-rewrite-YYYY-MM-DD.bundle beside the checkout,
+each branch on it moves to its remote branch's new tip (reset --keep for
+the checked-out one), untracked and ignored files stay. rewritten-left:
+the same, but with local changes to tracked files, a stash or commits of
+its own, so it is left as it is, with the reason and the command to run.
+followed: update followed it. A leading ~/ is your home,
 also on Windows. Reading a checkout's state never runs its hooks or
 fsmonitor; only the fetch and update's fast-forward run git as configured.
 
@@ -45,7 +55,7 @@ in place of PATH, so a daily job keeps the push check's rules current
 wherever they live; with no rules file, or one in no git checkout, it says
 so and succeeds.`).
 		Sub(newCmd("update").
-			About("Fast-forward the checkouts that are behind and have no local changes or commits").
+			About("Fast-forward the checkouts that are behind, and follow a rewritten upstream, when nothing local is lost").
 			Arg(paths().Help("Checkouts to update (default: every repository in the workspace)"))).
 		Arg(
 			paths().Help("Checkouts to read (default: every repository in the workspace)"),
@@ -142,12 +152,12 @@ func checkoutsPrintHuman(list []checkoutsCheckout) {
 	}
 	width = min(width, 48)
 	for _, c := range list {
-		fmt.Printf("  %-*s  %-11s %s\n", width, c.Path, c.State, c.Detail)
+		fmt.Printf("  %-*s  %-14s %s\n", width, c.Path, c.State, c.Detail)
 		if c.Upstream != "" {
-			fmt.Printf("  %-*s  %-11s newest: %s\n", width, "", "", c.Upstream)
+			fmt.Printf("  %-*s  %-14s newest: %s\n", width, "", "", c.Upstream)
 		}
 		if c.Facts != nil {
-			fmt.Printf("  %-*s  %-11s %s\n", width, "", "", checkoutsFactsLine(c.Facts))
+			fmt.Printf("  %-*s  %-14s %s\n", width, "", "", checkoutsFactsLine(c.Facts))
 		}
 	}
 }

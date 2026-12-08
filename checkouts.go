@@ -56,7 +56,9 @@ type checkoutsCheckout struct {
 	// Path as given (`~/code/app` stays `~/code/app`).
 	Path string `json:"path"`
 	// State is current, behind, ahead, diverged, changed (local changes
-	// only), missing, no-upstream or error.
+	// only), rewritten (the upstream's history was rewritten; update follows
+	// it), rewritten-left (it was, and following is not safe), followed
+	// (update followed it), missing, no-upstream or error.
 	State string `json:"state"`
 	// Branch is empty when no branch is checked out.
 	Branch string `json:"branch"`
@@ -84,6 +86,9 @@ type checkoutsCheckout struct {
 	Detail     string `json:"detail"`
 	// A fetch was tried; it was refused for want of a login (fetchfail.go).
 	fetchTried, fetchForCredentials bool
+	// Rewrite is set when a branch is on an upstream history that was
+	// rewritten (rewritten.go): what following it does, or why it is left.
+	Rewrite *checkoutsRewrite `json:"rewrite"`
 	// Facts, with --facts, for every checkout that is not missing.
 	Facts *factsReport `json:"facts,omitempty"`
 }
@@ -145,6 +150,21 @@ func checkoutsStateOf(given, dir string, options checkoutsOptions) checkoutsChec
 		found.Detail = checkoutsFirstLine(chainText(err))
 		return found
 	}
+	if found.Branch != "" {
+		rewrite, err := checkoutsRewriteOf(dir, given, &found)
+		if err != nil {
+			found.State = "error"
+			found.Detail = "could not read whether the upstream was rewritten: " + checkoutsFirstLine(chainText(err))
+			return found
+		}
+		if rewrite != nil {
+			found.Rewrite = rewrite
+			checkoutsRewriteVerdict(&found)
+			if options.update && len(rewrite.Left) == 0 {
+				checkoutsFollowRewrite(dir, &found)
+			}
+		}
+	}
 	if options.update && found.State == "behind" && found.Changed == 0 {
 		behind := found.Behind
 		if _, err := gitOutput(dir, "merge", "--ff-only", "--quiet", "@{u}"); err == nil {
@@ -170,6 +190,95 @@ func checkoutsStateOf(given, dir string, options checkoutsOptions) checkoutsChec
 			found.Detail, found.FetchError)
 	}
 	return found
+}
+
+// checkoutsFollowRewrite follows the rewritten upstream and reads the
+// checkout again.
+func checkoutsFollowRewrite(dir string, found *checkoutsCheckout) {
+	rewrite := found.Rewrite
+	if err := checkoutsFollow(dir, found.Path, found.Branch, rewrite); err != nil {
+		found.State = "error"
+		found.Detail = "the upstream's history was rewritten; following it failed: " + checkoutsFirstLine(chainText(err))
+		if rewrite.Bundle != "" {
+			found.Detail += "; the old history is in " + rewrite.Bundle
+		}
+		return
+	}
+	fetchError := found.FetchError
+	err := checkoutsReadInto(dir, found, false)
+	found.FetchError = fetchError
+	found.Updated = true
+	if err != nil {
+		found.State = "error"
+		found.Detail = fmt.Sprintf("followed the rewritten upstream, then could not read it: %s", checkoutsFirstLine(chainText(err)))
+		return
+	}
+	found.State = "followed"
+	rewrite.OldRefs = checkoutsOldRefs(dir, rewrite)
+	found.Detail = "followed the rewritten upstream: " + checkoutsRewriteActions(rewrite, true)
+	if n := len(rewrite.Removed); n > 0 {
+		found.Detail += fmt.Sprintf("; %d file(s) the rewritten history no longer has left the folder (%s; in the bundle)",
+			n, checkoutsSome(rewrite.Removed))
+	}
+}
+
+// checkoutsRewriteVerdict is the state and sentence of a checkout whose
+// upstream was rewritten.
+func checkoutsRewriteVerdict(found *checkoutsCheckout) {
+	rewrite := found.Rewrite
+	if len(rewrite.Left) == 0 {
+		found.State = "rewritten"
+		found.Detail = "the upstream's history was rewritten (a force push); checkouts update follows it: " +
+			checkoutsRewriteActions(rewrite, false)
+		return
+	}
+	found.State = "rewritten-left"
+	found.Detail = "the upstream's history was rewritten (a force push), and following it is not safe: " +
+		strings.Join(rewrite.Left, "; ")
+	if rewrite.Command != "" {
+		found.Detail += "; by hand: " + rewrite.Command
+	}
+}
+
+// checkoutsRewriteActions is what following does (or did) to each branch,
+// and where the old history is kept.
+func checkoutsRewriteActions(rewrite *checkoutsRewrite, done bool) string {
+	var parts []string
+	for _, b := range rewrite.Branches {
+		switch b.Action {
+		case "follow":
+			parts = append(parts, fmt.Sprintf("%s to %s", b.Branch, b.Upstream))
+		case "delete":
+			verb := "deletes"
+			if done {
+				verb = "deleted"
+			}
+			parts = append(parts, fmt.Sprintf("%s branch %s (old history only, its remote branch is gone)", verb, b.Branch))
+		default:
+			verb := "keeps"
+			if done {
+				verb = "kept"
+			}
+			parts = append(parts, fmt.Sprintf("%s branch %s on the old history (it follows no remote branch)", verb, b.Branch))
+		}
+	}
+	kept := "the old history kept in "
+	if done {
+		kept = "the old history is in "
+	}
+	text := strings.Join(parts, ", ") + "; " + kept + rewrite.Bundle
+	if len(rewrite.OldRefs) > 0 {
+		var names []string
+		for _, ref := range rewrite.OldRefs {
+			for _, prefix := range []string{"refs/heads/", "refs/remotes/", "refs/tags/"} {
+				ref = strings.TrimPrefix(ref, prefix)
+			}
+			names = append(names, ref)
+		}
+		text += "; still on the old history: " + checkoutsSome(names) +
+			" (a remote branch that is gone goes with git fetch --prune)"
+	}
+	return text
 }
 
 // checkoutsReadInto reads branch, upstream, changes and commits into found.
@@ -258,8 +367,13 @@ func checkoutsSummary(list []checkoutsCheckout) string {
 		}
 		return n
 	}
-	return fmt.Sprintf("%d checkout(s): %d up to date, %d behind, %d need attention",
-		len(list), count("current"), count("behind"), len(list)-count("current")-count("behind"))
+	upToDate, behind := count("current")+count("followed"), count("behind")
+	rewritten := ""
+	if n := count("rewritten"); n > 0 {
+		rewritten = fmt.Sprintf(", %d with a rewritten upstream to follow", n)
+	}
+	return fmt.Sprintf("%d checkout(s): %d up to date, %d behind%s, %d need attention",
+		len(list), upToDate, behind, rewritten, len(list)-upToDate-behind-count("rewritten"))
 }
 
 // checkoutsFetchUpstream is `git fetch` from the branch's upstream remote,
