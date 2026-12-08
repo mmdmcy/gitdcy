@@ -1145,6 +1145,11 @@ func TestRulesCmdARulesOwnAllowHoldsForItsRepositoryAlone(t *testing.T) {
 	if out := s.gitdcy(work, "rules", "check"); out.code != 0 {
 		t.Fatalf("the rule's own allow holds for its repository: %s", out.text())
 	}
+	// The scan of what was pushed reads the rule's allow as the check does.
+	s.ok(work, "push", "-q", "origin", "main")
+	if out := s.gitdcy(work, "rules", "scan", "--format", "json", "."); rulesLen(rulesAt(rulesJSON(t, out), "data", "checkouts", 0, "pushed_findings")) != 0 {
+		t.Fatalf("the scan names an address the rule allows: %s", out.text())
+	}
 	// Another repository, with a root commit of its own.
 	other := filepath.Join(s.root, "other")
 	s.ok(s.root, "init", "-q", other)

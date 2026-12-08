@@ -301,6 +301,12 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 		root := report.Repository
 		config := config
 		config.rulesFile = personalRulesFile(rulesPath, root)
+		// A rule's own allow adds to the file's, for its repository alone,
+		// as the push check reads it (a fork's upstream author, allowed for
+		// that fork, was still named in every scan).
+		if report.Rule != nil && len(report.Rule.Allow) > 0 {
+			config.allow = append(append([]string{}, config.allow...), report.Rule.Allow...)
+		}
 		allowed := personalOwnIdentities(root, config.allow)
 		var kept *pushedRead
 		if !pushedFromHere(report.repo.gitDir) {
