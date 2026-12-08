@@ -68,9 +68,15 @@ func TestPublishedUpstreamCommitsOnTheDestinationAreNotReadAgain(t *testing.T) {
 	if n := rulesAt(rulesJSON(t, out), "data", "commits"); n != float64(1) {
 		t.Errorf("only the rebased commit is read: %s", out.text())
 	}
-	// Without the remote-tracking refs the destination's commits are not
-	// known, and are read.
+	// Without the remote-tracking refs the destination's own refs say the
+	// same.
 	s.ok(work, "update-ref", "-d", "refs/remotes/origin/main")
+	if out := s.checkPush(work, "origin", "pr", remotePr); out.code != 0 {
+		t.Fatalf("the destination advertises upstream's commits: %s", out.text())
+	}
+	// Taken off the destination, they are read.
+	forge := s.ok(work, "remote", "get-url", "origin")
+	s.ok(forge, "update-ref", "-d", "refs/heads/main")
 	if out := s.checkPush(work, "origin", "pr", remotePr); out.code != 1 {
 		t.Fatalf("a commit the destination is not known to have is read: %s", out.text())
 	}
@@ -161,5 +167,82 @@ func TestPublishedARebasedForeignCommitPassesOnlyWithTheSamePatch(t *testing.T) 
 	out = s.checkPush(work, "origin", "pr", remotePr)
 	if out.code != 1 || !strings.Contains(out.stdout, "Up Stream") {
 		t.Fatalf("a new foreign commit is refused: %s", out.text())
+	}
+}
+
+// checkLines is the hook's check of these pushed refs to url, named by its
+// URL as git names a push to a URL (no remote-tracking refs stand for it).
+func (s *rulesSandbox) checkLines(work, url string, lines ...string) rulesOut {
+	s.t.Helper()
+	return s.gitdcyStdin(work, strings.Join(lines, "\n")+"\n", "rules", "check", "--stdin", "--format", "json", url, url)
+}
+
+func TestPublishedAMirrorPushOfCommitsTheDestinationHasReadsNone(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, _ := s.repo("mirror")
+	s.rules("identities = [\"Test <test@example.com>\"]\n")
+	forge := filepath.Join(s.root, "mirror-forge.git")
+	// A commit the check refuses when it reads it, already on the forge.
+	known := s.commitAs(work, publishedStranger(), "upstream.txt", "one\n")
+	s.ok(work, "push", "-q", forge, "main")
+
+	// New refs on the forge for a commit it has, and a deletion: nothing
+	// is read.
+	out := s.checkLines(work, forge,
+		"refs/remotes/origin/main "+known+" refs/remotes/origin/main "+rulesZero,
+		"refs/heads/topic "+known+" refs/heads/topic "+rulesZero,
+		"(delete) "+rulesZero+" refs/heads/gone "+known)
+	if out.code != 0 {
+		t.Fatalf("every commit is on the forge already: %s", out.text())
+	}
+	if n := rulesAt(rulesJSON(t, out), "data", "commits"); n != float64(0) {
+		t.Errorf("no commit is read: %s", out.text())
+	}
+
+	// A new commit on top is still read, and only it.
+	s.ok(work, "switch", "-q", "-c", "next")
+	fresh := s.commitAs(work, publishedStranger(), "new.txt", "new\n")
+	out = s.checkLines(work, forge,
+		"refs/heads/topic "+known+" refs/heads/topic "+rulesZero,
+		"refs/heads/next "+fresh+" refs/heads/next "+rulesZero)
+	if out.code != 1 || !strings.Contains(out.stdout, "Up Stream") {
+		t.Fatalf("a new commit is read: %s", out.text())
+	}
+	if n := rulesAt(rulesJSON(t, out), "data", "commits"); n != float64(1) {
+		t.Errorf("only the new commit is read: %s", out.text())
+	}
+}
+
+func TestPublishedEveryRemoteIdThePushGivesIsLeftOutForEveryRef(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, _ := s.repo("app")
+	s.rules("identities = [\"Test <test@example.com>\"]\n")
+	// A destination that does not answer: only the push's own lines say
+	// what it has.
+	gone := filepath.Join(s.root, "gone.git")
+	theirs := s.commitAs(work, publishedStranger(), "upstream.txt", "one\n")
+	ours := s.commit(work, "mine.txt", "mine\n")
+	update := "refs/heads/main " + ours + " refs/heads/main " + theirs
+	branch := "refs/heads/feature " + ours + " refs/heads/feature " + rulesZero
+	out := s.checkLines(work, gone, update, branch)
+	if out.code != 0 {
+		t.Fatalf("the remote's main is on the destination, for the new branch too: %s", out.text())
+	}
+	if n := rulesAt(rulesJSON(t, out), "data", "commits"); n != float64(2) {
+		t.Errorf("each ref reads its one new commit: %s", out.text())
+	}
+	if out := s.checkLines(work, gone, branch); out.code != 1 || !strings.Contains(out.stdout, "Up Stream") {
+		t.Fatalf("without the remote's id the stranger's commit is read: %s", out.text())
+	}
+}
+
+func TestPublishedTheRangeCountsTheDestinationsIds(t *testing.T) {
+	id := strings.Repeat("a", 40)
+	got := rulesRangeText([]string{id, "--not", "--remotes=origin", id, strings.Repeat("b", 40)})
+	if want := id + " --not --remotes=origin (2 id(s) the destination has)"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := rulesRangeText([]string{"@{push}..HEAD"}); got != "@{push}..HEAD" {
+		t.Errorf("a range without --not is shown as it is: %q", got)
 	}
 }

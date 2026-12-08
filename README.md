@@ -443,8 +443,13 @@ missing gitdcy refuses the push too, so a rule is never skipped in silence.
 What the remote pushed to has already is not read again. That is the commits
 its own remote-tracking refs reach (`--remotes=REMOTE`), never another remote's:
 a commit on a private remote is still read before it goes to a public one. The
-remote's fetch and push URLs must be the same; a push to a URL no remote has
-reads every commit it sends. A commit with the same patch (`git patch-id
+remote's fetch and push URLs must be the same. Also left out, for every ref the
+push sends: the commits each remote id git gives the hook reaches, and the
+commits the refs the destination advertises reach (`git ls-remote`, asked once,
+for at most 20 s; without an answer the check reads more, never less). Only ids
+this repository has count. A deletion, and a ref set to a commit the
+destination has, read nothing, so a mirror push of known commits answers in
+about a second. A commit with the same patch (`git patch-id
 --stable`), author and message as one of the remote's commits that the pushed
 commit does not reach (a rebased pull request, a co-author's commit among it) is
 read for its committer alone. A changed patch or message makes it a new commit,
