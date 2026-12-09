@@ -97,15 +97,21 @@ func (g *mirrorsGitHub) repo(name string) (mirrorsRepo, bool) {
 	return r, ok
 }
 
+// mirrorsShared are addresses that commit for everyone: a rules file
+// allows them (GitHub's web-flow commits a pull request merged on its site),
+// but they are nobody's own, and in a fork they committed the upstream's
+// history (thousands of commits in a fork of a large project).
+var mirrorsShared = []string{"noreply@github.com"}
+
 // mirrorsIdentities is the owner's own addresses: the global git
 // identities, the rules file's identities (its own and its rules') and the
-// identity profiles of GitDCY's local config.
+// identity profiles of GitDCY's local config, but mirrorsShared.
 func mirrorsIdentities(file *RulesFile) []string {
 	set := map[string]bool{}
 	var list []string
 	add := func(address string) {
 		address = strings.ToLower(trim(address))
-		if address != "" && !set[address] {
+		if address != "" && !set[address] && !contains(mirrorsShared, address) {
 			set[address] = true
 			list = append(list, address)
 		}

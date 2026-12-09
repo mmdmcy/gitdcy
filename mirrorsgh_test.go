@@ -280,3 +280,18 @@ func TestRulesCmdMirrorsWithoutGhOrTailscaleAreReadAsBefore(t *testing.T) {
 		t.Errorf("the tailnet kind is skipped: %s", got)
 	}
 }
+
+// GitHub's web-flow address commits for everyone: allowed in the rules
+// file, it still names none of the owner's commits in a fork.
+func TestRulesCmdMirrorsAForkIsNotReadForWhatGitHubCommittedForOthers(t *testing.T) {
+	f := newMirrorsFixture(t)
+	f.s.rules("selfhosted = [\"forge.example.com\"]\nidentities = [\"Test <test@example.com>\", \"GitHub <noreply@github.com>\"]\n")
+	f.s.commitAs(f.work, []string{"GIT_AUTHOR_NAME", "Bob Roe", "GIT_AUTHOR_EMAIL", "bob@example.org",
+		"GIT_COMMITTER_NAME", "GitHub", "GIT_COMMITTER_EMAIL", "noreply@github.com"}, "merged.txt", "/home/bob/merged\n")
+	f.s.ok(f.work, "push", "-q", filepath.Join(f.mirrors, "fork.git"), "main")
+	f.gh("#!/bin/sh\ncat <<'EOF'\n" + mirrorsGHList + "\nEOF\n")
+	fork := mirrorsByName(f.scan())["fork"]
+	if got := mirrorsKinds(fork); got != "home-path@own.txt:1,home-path@picked.txt:1" || rulesAt(fork, "pushed_commits") != float64(3) {
+		t.Errorf("%s %v", got, rulesAt(fork, "pushed_commits"))
+	}
+}
