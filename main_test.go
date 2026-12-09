@@ -31,6 +31,8 @@ func TestMain(m *testing.M) {
 	for _, name := range []string{"GITDCY_READ_ONLY_STATUS", "GITDCY_CORRELATION_ID", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
 		os.Unsetenv(name)
 	}
+	// The tailnet is a made-up one, never this machine's.
+	tailnetOnce.Do(func() { tailnetNow = tailnetParse(testTailnetStatus()) })
 	code := m.Run()
 	os.RemoveAll(dir)
 	if binDir != "" {
@@ -62,6 +64,12 @@ func gitdcyBinary(t *testing.T) string {
 		out, err := exec.Command("go", "build", "-o", binPath, ".").CombinedOutput()
 		if err != nil {
 			binErr = &buildError{string(out)}
+			return
+		}
+		// A stand-in tailscale beside it, first on the sandbox's PATH: the
+		// program reads the made-up tailnet, never this machine's.
+		if runtime.GOOS != "windows" {
+			binErr = os.WriteFile(filepath.Join(binDir, "tailscale"), []byte(testStandIn(testTailnetJSON, 0)), 0o755)
 		}
 	})
 	if binErr != nil {

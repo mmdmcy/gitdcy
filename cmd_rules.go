@@ -36,8 +36,9 @@ after branch_days (3), and open pull requests (GitHub's, through gh).
 
 What reached a host that is not self-hosted (and a push to one) is also read
 for the outside words and for personal data by its shape: a home folder's
-name in a path (/home/NAME/, /Users/NAME/, C:\Users\NAME\), a tailnet
-address (100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net) and an IBAN. A value
+name in a path (/home/NAME/, /Users/NAME/, C:\Users\NAME\), an address or
+MagicDNS name of this device's tailnet (as tailscale status gives them) and
+an IBAN. A value
 on the allow list is no finding: /home/NAME (or NAME), the address or name,
 the IBAN without spaces.
 
@@ -60,6 +61,7 @@ folder), so --since all costs a full read only after the rules change.`).
 					optArg("since", "since", "DATE").Help(`Read what reached a remote since then (git's --since: 2026-10-24, "3 days ago"; "all" for all of it; default 7 days, all with --mirrors)`),
 					optArg("mirrors", "mirrors", "DIR").Path().Help("Read the bare repositories directly in DIR (NAME.git) instead of checkouts: all branches and tags, as published to the URL each one's config names; nothing is written in DIR"),
 					optArg("published-at", "published-at", "URL").Help("With --mirrors, where a repository whose config names no remote is published: URL followed by its name (https://github.com/example/); without it, such a repository is read as published to a host that is not self-hosted"),
+					optArg("github-owner", "github-owner", "NAME").Help("With --mirrors, the GitHub account or organization the mirrors are of (default: the folder's name after github-): gh is asked which are private (read as on a self-hosted host) and which are forks (only the owner's own commits read)"),
 				),
 		).
 		Arg(
@@ -121,10 +123,12 @@ func runRules(m *cliMatches) error {
 				if len(m.sub.strs("paths")) > 0 {
 					err = errf("give checkouts or --mirrors, not both")
 				} else {
-					report, err = rulesScanMirrors(rulesPath, *mirrors, m.sub.optStr("since"), m.sub.optStr("published-at"))
+					report, err = rulesScanMirrors(rulesPath, *mirrors, m.sub.optStr("since"), m.sub.optStr("published-at"), m.sub.optStr("github-owner"), "gh")
 				}
 			} else if m.sub.optStr("published-at") != nil {
 				err = errf("--published-at is for --mirrors")
+			} else if m.sub.optStr("github-owner") != nil {
+				err = errf("--github-owner is for --mirrors")
 			} else if paths, err = givenOrWorkspace(paths); err == nil {
 				report, err = rulesScan(rulesPath, paths, m.sub.optStr("since"), gitdcy, "gh")
 			}
@@ -369,6 +373,9 @@ func rulesPrintScan(r *ScanReport) {
 	} else {
 		fmt.Printf("%d checkout(s) against %s; %d commit(s) that reached a remote %s read for personal data%s\n",
 			len(r.Checkouts), r.RulesFile, pushed, window, reminders)
+	}
+	for _, line := range lines(r.Detail) {
+		fmt.Printf("  %s\n", line)
 	}
 	// Said once here, not for every checkout on GitHub.
 	if r.PullRequests == "unknown" {

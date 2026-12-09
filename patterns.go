@@ -7,10 +7,11 @@ package main
 //   - home-path: a home folder's name in a path (/home/NAME/, /Users/NAME/,
 //     C:\Users\NAME\, also with doubled backslashes as JSON writes them);
 //     placeholder names (user, runner, $USER, <name>, ...) are not;
-//   - tailnet-address: an address on a Tailscale network (100.64.0.0/10 but
-//     its public resolver 100.100.100.100, fd7a:115c:a1e0::/48) or a
-//     MagicDNS name (*.ts.net); a range written with its prefix length
-//     (100.64.0.0/10) is not;
+//   - tailnet-address: an address of a device on this device's tailnet, or
+//     its MagicDNS name (tailnet.go: asked of tailscale once per run); any
+//     other address in Tailscale's ranges (100.64.0.0/10,
+//     fd7a:115c:a1e0::/48) is a documentation or test value, and without
+//     tailscale the kind is not read;
 //   - iban: a bank account number that passes the IBAN check.
 //
 // A value on the rules file's allow list, exactly (in any case), is no
@@ -108,7 +109,7 @@ func patternsIn(line string, allowed map[string]bool) []personalFound {
 		addr, err := netip.ParseAddr(line[start:end])
 		// The range's first and last address name the range, not a device.
 		if err != nil || !patternTailnet4.Contains(addr) || addr == patternResolver ||
-			addr == patternTailnet4.Addr() || addr == patternTailnetLast {
+			addr == patternTailnet4.Addr() || addr == patternTailnetLast || !tailnetCurrent().hasAddr(addr) {
 			continue
 		}
 		add(findingTailnet, addr.String(), "100.…", addr.String())
@@ -134,7 +135,7 @@ func patternsIn(line string, allowed map[string]bool) []personalFound {
 		if err != nil {
 			addr, err = netip.ParseAddr(lower[start:end])
 		}
-		if err != nil || !patternTailnet6.Contains(addr) {
+		if err != nil || !patternTailnet6.Contains(addr) || !tailnetCurrent().hasAddr(addr) {
 			continue
 		}
 		add(findingTailnet, addr.String(), "fd7a:115c:a1e0:…", addr.String())
@@ -150,7 +151,7 @@ func patternsIn(line string, allowed map[string]bool) []personalFound {
 		}
 		name := strings.ToLower(line[start:end])
 		labels := strings.Split(strings.TrimSuffix(name, ".ts.net"), ".")
-		if patternTailnetPlaceholder(labels[len(labels)-1]) {
+		if patternTailnetPlaceholder(labels[len(labels)-1]) || !tailnetCurrent().hasName(name) {
 			continue
 		}
 		add(findingTailnet, name, personalFirst(name)+"….ts.net", name)

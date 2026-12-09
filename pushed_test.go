@@ -46,11 +46,11 @@ func TestPushedACachedScanFindsWhatAFullReadFinds(t *testing.T) {
 
 	// The first scan reads everything, the second nothing new, the third
 	// only a commit pushed since; each finds what a full read finds.
-	n, got, kept, err := pushedScan(work, []string{"--remotes"}, "7 days ago", config, allowed, "x", nil)
+	n, got, kept, err := pushedScan(work, []string{"--remotes"}, nil, "7 days ago", config, allowed, "x", nil)
 	if err != nil || n != 3 || !reflect.DeepEqual(got, want) || len(kept.Commits) != 3 {
 		t.Fatalf("first: %d %v %v %v", n, got, kept, err)
 	}
-	n, got, kept, err = pushedScan(work, []string{"--remotes"}, "7 days ago", config, allowed, "x", kept)
+	n, got, kept, err = pushedScan(work, []string{"--remotes"}, nil, "7 days ago", config, allowed, "x", kept)
 	if err != nil || n != 3 || !reflect.DeepEqual(got, want) {
 		t.Fatalf("second: %d %v %v", n, got, err)
 	}
@@ -60,7 +60,7 @@ func TestPushedACachedScanFindsWhatAFullReadFinds(t *testing.T) {
 	for _, c := range full {
 		want = append(want, c.findings...)
 	}
-	n, got, kept, err = pushedScan(work, []string{"--remotes"}, "7 days ago", config, allowed, "x", kept)
+	n, got, kept, err = pushedScan(work, []string{"--remotes"}, nil, "7 days ago", config, allowed, "x", kept)
 	if err != nil || n != 4 || len(want) != 5 || !reflect.DeepEqual(got, want) || len(kept.Commits) != 4 {
 		t.Fatalf("third: %d %v, want %v, %v", n, got, want, err)
 	}

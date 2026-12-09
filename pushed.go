@@ -127,11 +127,12 @@ func pushedAgainst(base string, allowed map[string]bool) string {
 }
 
 // pushedBase is the part of what commits are read against that is the
-// same for every checkout: the rules file's text and this program.
+// same for every checkout: the rules file's text, this program and the
+// tailnet (whose addresses are the tailnet-address findings).
 func pushedBase(rulesPath string) string {
 	text, _ := os.ReadFile(rulesPath)
 	sum := sha256.Sum256(text)
-	return hex.EncodeToString(sum[:]) + "\x00" + pushedProgram()
+	return hex.EncodeToString(sum[:]) + "\x00" + pushedProgram() + "\x00" + tailnetCurrent().fingerprint()
 }
 
 // pushedList is the commits git log selects with revs, in its order, with
@@ -154,17 +155,23 @@ func pushedList(repo string, revs []string) ([]personalCommit, error) {
 
 // pushedScan reads the commits on refs (git log's words: --remotes,
 // --branches) since `since` ("all": all of them) in the repository at root
-// for personal data. With kept read against the same (against), only the
-// commits kept lacks are read; otherwise every one in the window. It
-// returns the commits in the window, what was found in them in git log's
-// order, and what to keep for the next scan: what kept had of the commits
-// still on refs (when it still holds), and what was read now.
-func pushedScan(root string, refs []string, since string, config personalConfig, allowed map[string]bool, against string, kept *pushedRead) (int, []Finding, *pushedRead, error) {
-	revs := pushedRevs(since, refs...)
+// for personal data. With filters, only the commits one of them selects are
+// read (each a list of git log's words, such as an --author pattern; the
+// union of what each selects, by commit id). With kept read against the
+// same (against), only the commits kept lacks are read; otherwise every one
+// in the window. It returns the commits in the window, what was found in
+// them in git log's order, and what to keep for the next scan: what kept had
+// of the commits still on refs (when it still holds), and what was read now.
+func pushedScan(root string, refs []string, filters [][]string, since string, config personalConfig, allowed map[string]bool, against string, kept *pushedRead) (int, []Finding, *pushedRead, error) {
+	sets := [][]string{nil}
+	if len(filters) > 0 {
+		sets = filters
+	}
 	next := &pushedRead{Against: against, Commits: map[string][]Finding{}}
 	var commits []personalCommit
-	if kept == nil || kept.Against != against {
-		all, err := personalLog(root, revs, "", config, allowed)
+	if len(sets) == 1 && (kept == nil || kept.Against != against) {
+		// One walk with the diffs: no list first.
+		all, err := personalLog(root, append(pushedRevs(since, refs...), sets[0]...), "", config, allowed)
 		if err != nil {
 			return 0, nil, nil, err
 		}
@@ -175,7 +182,10 @@ func pushedScan(root string, refs []string, since string, config personalConfig,
 		}
 		commits = all
 	} else {
-		listed, err := pushedList(root, revs)
+		if kept == nil || kept.Against != against {
+			kept = &pushedRead{Commits: map[string][]Finding{}}
+		}
+		listed, err := pushedListSets(root, pushedRevs(since, refs...), sets)
 		if err != nil {
 			return 0, nil, nil, err
 		}
@@ -184,7 +194,7 @@ func pushedScan(root string, refs []string, since string, config personalConfig,
 		// read. A commit no longer there (a rewritten history) is dropped.
 		on := listed
 		if since != scanAll {
-			if on, err = pushedList(root, refs); err != nil {
+			if on, err = pushedListSets(root, refs, sets); err != nil {
 				return 0, nil, nil, err
 			}
 		}
@@ -224,6 +234,26 @@ func pushedScan(root string, refs []string, since string, config personalConfig,
 		}
 	}
 	return len(commits), findings, next, nil
+}
+
+// pushedListSets is the commits revs selects with each of sets added, each
+// once (by id), in the order the sets list them.
+func pushedListSets(root string, revs []string, sets [][]string) ([]personalCommit, error) {
+	var out []personalCommit
+	seen := map[string]bool{}
+	for _, set := range sets {
+		list, err := pushedList(root, append(append([]string{}, revs...), set...))
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range list {
+			if !seen[c.id] {
+				seen[c.id] = true
+				out = append(out, c)
+			}
+		}
+	}
+	return out, nil
 }
 
 // pushedRevs is what reached a remote (the refs revs names) since `since`

@@ -483,11 +483,15 @@ shapes no word list has to name:
   `administrator`, `guest`, a name starting with `your`, a name of one letter
   or starting with a dot, and any name with `$`, `%`, `<`, `>`, `{`, `}`, `*` or an ellipsis in it. The
   finding shows the folder and the name's first letter (`/home/j…`).
-- `tailnet-address`: an IPv4 address in `100.64.0.0/10` but Tailscale's
-  resolver `100.100.100.100`, an IPv6 address in `fd7a:115c:a1e0::/48`, and a
-  MagicDNS name ending in `.ts.net` (but stand-ins such as `your-tailnet.ts.net`).
-  A range written with its prefix length (`100.64.0.0/10`), or by its first
-  and last address, is no address.
+- `tailnet-address`: an address of a device on this device's tailnet, its
+  MagicDNS suffix (`tail1234.ts.net`) or a name under it, and each device's
+  MagicDNS name, as `tailscale status --json` gives them (asked once per run:
+  this device and its peers). Any other address in Tailscale's ranges
+  (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) is a documentation or test value
+  (`100.64.0.1`), not a device, and is no finding. Without tailscale (not
+  installed, or not running) the kind is not read, and a scan's `detail` says
+  so in one line. A scan's cache is read again when the tailnet changes (a
+  device joins or leaves).
 - `iban`: a bank account number of a known country's length that passes the
   IBAN check (mod 97), upper case, a space allowed between groups of four.
   Shown as its country code (`NL…`).
@@ -567,6 +571,25 @@ self-hosted, which its `detail` says. Nothing is written in `DIR`; what was read
 is kept in the same cache as above, so a repeated scan reads only new commits.
 The JSON is the scan's own, one entry of `checkouts` per repository, with
 `data.mirrors` set; mirrors have no rule and no reminders.
+
+Mirrors of GitHub: with `--github-owner NAME`, or a folder named `github-NAME`
+(as a forge names an owner's pull mirrors), `gh repo list NAME --limit 1000
+--json name,isFork,visibility` is asked once, and each mirror is matched to a
+repository by name in any case:
+
+- a private (or internal) repository is read as one on a self-hosted host:
+  for private mail addresses, the personal words and tokens, not for the
+  `outside` words or the shapes;
+- of a fork, only the commits one of the owner's identities authored or
+  committed are read (git's own `--author` and `--committer`, the union of
+  the two): the global git identities, the rules file's `identities` (its own
+  and its rules'), the identity profiles in `local.toml`, and GitHub's
+  no-reply addresses `NAME@users.noreply.github.com` and
+  `ID+NAME@users.noreply.github.com`. The upstream authors' commits are theirs;
+- each entry gains `visibility` (`public`, `private`, `internal`) and `fork`.
+
+A mirror GitHub does not list is read as before. Without gh, or with gh not
+signed in, every mirror is read as before and `data.detail` says why.
 
 ### No dirty dishes
 

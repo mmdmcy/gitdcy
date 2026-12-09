@@ -61,6 +61,11 @@ type CheckoutScan struct {
 	// The reminders; null when they are off for it (hygiene_off says why).
 	Hygiene    *Hygiene `json:"hygiene"`
 	HygieneOff *string  `json:"hygiene_off"`
+	// With --mirrors and GitHub asked: public, private or internal (as GitHub
+	// says, lower case), and whether it is a fork (only the owner's own
+	// commits read). Absent when GitHub was not asked or does not list it.
+	Visibility string `json:"visibility,omitempty"`
+	Fork       *bool  `json:"fork,omitempty"`
 }
 
 // ScanReport is every checkout against the rules file.
@@ -73,6 +78,10 @@ type ScanReport struct {
 	// With --mirrors, the folder whose bare repositories were read: each
 	// is an entry of checkouts, with no rule and no reminders.
 	Mirrors *string `json:"mirrors,omitempty"`
+	// What the scan could not read as it would have, one line each (no
+	// tailscale here, so no tailnet addresses; gh not asked); absent when
+	// nothing.
+	Detail string `json:"detail,omitempty"`
 	// The [hygiene] settings; null when the rules file has none (no
 	// reminders).
 	Hygiene *HygieneRules `json:"hygiene"`
@@ -327,7 +336,7 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 			found.PushedOff = &off
 		} else {
 			against := pushedAgainst(base, allowed)
-			commits, findings, read, err := pushedScan(root, []string{"--remotes"}, sinceText, config, allowed, against, cache.Checkouts[root])
+			commits, findings, read, err := pushedScan(root, []string{"--remotes"}, nil, sinceText, config, allowed, against, cache.Checkouts[root])
 			if err != nil {
 				found.Detail = "what reached a remote could not be read: " + scanFirstLine(chainText(err))
 			} else {
@@ -379,6 +388,7 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 	scanForget(cache)
 	pushedSave(cachePath, cache)
 	return &ScanReport{
+		Detail:             scanDetail(file != nil),
 		FetchRefused:       scanFetchRefused(refusals, checkouts),
 		RulesFile:          rulesPath,
 		RulesFileFound:     file != nil,
@@ -472,7 +482,7 @@ func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []strin
 		sum := sha256.Sum256([]byte(key))
 		at := root + "\x00outside\x00" + hex.EncodeToString(sum[:8])
 		config := personalConfig{wholeWords: words[key], patterns: true, rulesFile: rulesFile}
-		_, found, read, err := pushedScan(root, groups[key], since, config, allowed, against, cache[at])
+		_, found, read, err := pushedScan(root, groups[key], nil, since, config, allowed, against, cache[at])
 		if err != nil {
 			return nil, err
 		}
@@ -503,6 +513,22 @@ func scanOutsideKinds(found []Finding) []Finding {
 // scanMirrorOff is why a mirror has no reminders.
 const scanMirrorOff = "a bare mirror: no work tree, so no reminders"
 
+// scanDetail is what a scan says of itself: tailnet addresses not read for
+// want of tailscale (only when there is a rules file: without one nothing
+// is read for them anyway).
+func scanDetail(rules bool, more ...string) string {
+	var out []string
+	if t := tailnetCurrent(); rules && !t.known {
+		out = append(out, t.detail)
+	}
+	for _, line := range more {
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 // rulesScanMirrors reads every bare repository directly in dir (NAME.git)
 // against the rules file at rulesPath, read only: all its branches and tags,
 // as published to the URL its config names for a remote (origin first), else
@@ -510,7 +536,12 @@ const scanMirrorOff = "a bare mirror: no work tree, so no reminders"
 // not self-hosted (read for everything; its name still counts as its own).
 // The whole history by default; since narrows it. Nothing is written in
 // dir: what was read is kept in the user's cache folder.
-func rulesScanMirrors(rulesPath, dir string, since, publishedAt *string) (*ScanReport, error) {
+//
+// With a GitHub owner (githubOwner, else dir's name after github-), gh is
+// asked once for the owner's repositories: a private one is read as one on a
+// self-hosted host, and of a fork only the commits one of the owner's own
+// identities authored or committed are read.
+func rulesScanMirrors(rulesPath, dir string, since, publishedAt, githubOwner *string, gh string) (*ScanReport, error) {
 	file, err := readRules(rulesPath)
 	if err != nil {
 		return nil, err
@@ -536,6 +567,15 @@ func rulesScanMirrors(rulesPath, dir string, since, publishedAt *string) (*ScanR
 		config = personalConfig{words: file.Personal, allow: file.Allow, messageWords: file.MessageWords, rulesFileAllow: file.ruleAllows()}
 		selfhosted, outside = file.Selfhosted, file.Outside
 	}
+	var github *mirrorsGitHub
+	var forkFilters [][]string
+	forkKey := ""
+	if owner := mirrorsOwner(githubOwner, dir); owner != "" && len(paths) > 0 {
+		github = mirrorsAsk(gh, owner)
+		filters := mirrorsFilters(mirrorsIdentities(file), owner)
+		forkFilters = filters
+		forkKey = strings.Join(filters[0], "\x00")
+	}
 	cachePath := pushedPath()
 	cache := pushedLoad(cachePath)
 	base := pushedBase(rulesPath)
@@ -553,6 +593,23 @@ func rulesScanMirrors(rulesPath, dir string, since, publishedAt *string) (*ScanR
 		if !known && publishedAt != nil && trim(*publishedAt) != "" {
 			url, known = trim(*publishedAt)+name, true
 		}
+		repo, listed := github.repo(name)
+		if !known && listed {
+			url, known = "https://github.com/"+github.owner+"/"+repo.Name, true
+		}
+		private := false
+		var filters [][]string
+		if listed {
+			found.Visibility = strings.ToLower(repo.Visibility)
+			fork := repo.IsFork
+			found.Fork = &fork
+			// Internal is seen by the organization's members alone: not
+			// published either.
+			private = found.Visibility == "private" || found.Visibility == "internal"
+			if fork {
+				filters = forkFilters
+			}
+		}
 		config := config
 		config.rulesFile = personalRulesFile(rulesPath, path)
 		outsideURL := name
@@ -563,14 +620,31 @@ func rulesScanMirrors(rulesPath, dir string, since, publishedAt *string) (*ScanR
 		} else {
 			found.Detail = "its config names no remote URL: read as published to a host that is not self-hosted (--published-at names where)"
 		}
-		if file != nil && (!known || !remoteSelfhosted(url, selfhosted)) {
+		if file != nil && !private && (!known || !remoteSelfhosted(url, selfhosted)) {
 			config.wholeWords = outsideWordsFor(outside, outsideURL)
 			config.patterns = true
 		}
+		var notes []string
+		if private {
+			notes = append(notes, "private on GitHub: read as on a self-hosted host")
+		}
+		if filters != nil {
+			notes = append(notes, "a fork on GitHub: only the owner's own commits are read")
+		}
+		if len(notes) > 0 && found.Detail == "" {
+			found.Detail = strings.Join(notes, "; ")
+		}
 		allowed := personalOwnIdentities(path, config.allow)
 		key := personalResolve(path) + "\x00mirror"
-		against := pushedAgainst(base+"\x00mirror\x00"+outsideURL, allowed)
-		commits, findings, read, err := pushedScan(path, []string{"--branches", "--tags"}, sinceText, config, allowed, against, cache.Checkouts[key])
+		against := base + "\x00mirror\x00" + outsideURL
+		if private {
+			against += "\x00private"
+		}
+		if filters != nil {
+			key += "\x00fork"
+			against += "\x00fork\x00" + forkKey
+		}
+		commits, findings, read, err := pushedScan(path, []string{"--branches", "--tags"}, filters, sinceText, config, allowed, pushedAgainst(against, allowed), cache.Checkouts[key])
 		if err != nil {
 			found.State, found.Detail = "error", "could not be read: "+scanFirstLine(chainText(err))
 			return done{found, key, nil}
@@ -591,7 +665,12 @@ func rulesScanMirrors(rulesPath, dir string, since, publishedAt *string) (*ScanR
 	if file != nil {
 		identities = append(identities, file.Identities...)
 	}
+	ghDetail := ""
+	if github != nil {
+		ghDetail = github.detail
+	}
 	return &ScanReport{
+		Detail:            scanDetail(file != nil, ghDetail),
 		FetchRefused:      []FetchRefused{},
 		RulesFile:         rulesPath,
 		RulesFileFound:    file != nil,
