@@ -1399,9 +1399,11 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 	}
 	scan := found.scanConfig()
 	// A push that leaves the self-hosted hosts is read for the outside
-	// words too, but for the repository's own name there.
+	// words too, but for the repository's own name there, and for home
+	// paths, tailnet addresses and IBANs.
 	if found.file != nil && url != nil && !remoteSelfhosted(*url, found.file.Selfhosted) {
 		scan.wholeWords = outsideWordsFor(found.file.Outside, *url)
+		scan.patterns = true
 	}
 
 	// What the destination has already is not read again.
@@ -1539,7 +1541,7 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 		reasons = append(reasons, rulesTokenReason(repo.root, tokens, oldestToken))
 	}
 	if personal > 0 {
-		reasons = append(reasons, fmt.Sprintf("The commits being pushed hold personal data in %d place(s), listed above. Take it out of those commits (git commit --amend for the last one, git rebase for older ones) and push again. Whether an address belongs in this repository is the owner's decision; its place is the allow list in the rules file.", personal))
+		reasons = append(reasons, fmt.Sprintf("The commits being pushed hold personal data in %d place(s), listed above. Take it out of those commits (git commit --amend for the last one, git rebase for older ones) and push again. Whether an address (or a home path, a tailnet address, an IBAN) belongs in this repository is the owner's decision; its place is the allow list in the rules file.", personal))
 	}
 	if messages > 0 {
 		reasons = append(reasons, rulesMessageReason(repo.root, messages, oldestMessage, found.rulesPath))

@@ -9,10 +9,14 @@ package main
 // commit in the window again. A rewritten history has new ids, so it is
 // read again too.
 //
-// Kept per checkout in the user's cache folder (gitdcy/pushed-read.json
-// there), only for the commits the checkout's last scan listed. The file
-// holds commit ids and what was found, masked as a scan shows it; losing it
-// costs one full read.
+// Kept per checkout (and per pass over it: the outside words and shapes
+// read on its public remotes are a pass of their own, and so is a mirror
+// read with --mirrors) in the user's cache folder (gitdcy/pushed-read.json
+// there): every commit read against the same rules, program and addresses,
+// so a scan of the whole history (--since all) after a narrower one reads
+// only what neither read; a change to any of those three starts the list
+// again. The file holds commit ids and what was found, masked as a scan
+// shows it; losing it costs one full read.
 
 import (
 	"crypto/sha256"
@@ -148,13 +152,15 @@ func pushedList(repo string, revs []string) ([]personalCommit, error) {
 	return list, nil
 }
 
-// pushedScan reads what reached a remote since `since` in the checkout at
-// root for personal data. With kept read against the same (against), only
-// the commits kept lacks are read; otherwise every commit in the window.
-// It returns the commits in the window, what was found in them in git
-// log's order, and what to keep for the next scan.
-func pushedScan(root, since string, config personalConfig, allowed map[string]bool, against string, kept *pushedRead) (int, []Finding, *pushedRead, error) {
-	revs := []string{"--remotes", "--since=" + since}
+// pushedScan reads the commits on refs (git log's words: --remotes,
+// --branches) since `since` ("all": all of them) in the repository at root
+// for personal data. With kept read against the same (against), only the
+// commits kept lacks are read; otherwise every one in the window. It
+// returns the commits in the window, what was found in them in git log's
+// order, and what to keep for the next scan: what kept had of the commits
+// still on refs (when it still holds), and what was read now.
+func pushedScan(root string, refs []string, since string, config personalConfig, allowed map[string]bool, against string, kept *pushedRead) (int, []Finding, *pushedRead, error) {
+	revs := pushedRevs(since, refs...)
 	next := &pushedRead{Against: against, Commits: map[string][]Finding{}}
 	var commits []personalCommit
 	if kept == nil || kept.Against != against {
@@ -173,11 +179,23 @@ func pushedScan(root, since string, config personalConfig, allowed map[string]bo
 		if err != nil {
 			return 0, nil, nil, err
 		}
-		var missing []string
-		for _, c := range listed {
+		// What was read before of a commit outside the window holds as long
+		// as the commit is on refs: a narrower scan keeps what a wider one
+		// read. A commit no longer there (a rewritten history) is dropped.
+		on := listed
+		if since != scanAll {
+			if on, err = pushedList(root, refs); err != nil {
+				return 0, nil, nil, err
+			}
+		}
+		for _, c := range on {
 			if found, ok := kept.Commits[c.id]; ok {
 				next.Commits[c.id] = found
-			} else {
+			}
+		}
+		var missing []string
+		for _, c := range listed {
+			if _, ok := kept.Commits[c.id]; !ok {
 				missing = append(missing, c.id)
 			}
 		}
@@ -206,6 +224,16 @@ func pushedScan(root, since string, config personalConfig, allowed map[string]bo
 		}
 	}
 	return len(commits), findings, next, nil
+}
+
+// pushedRevs is what reached a remote (the refs revs names) since `since`
+// in git log's words; "all" for all of it.
+func pushedRevs(since string, refs ...string) []string {
+	revs := append([]string{}, refs...)
+	if since != scanAll {
+		revs = append(revs, "--since="+since)
+	}
+	return revs
 }
 
 // pushedFromHere says whether anything was ever pushed from the checkout

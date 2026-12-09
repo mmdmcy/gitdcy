@@ -24,12 +24,26 @@ func rulesCommand() *cliCmd {
   gitdcy rules check                what a push of this branch would be refused for
   gitdcy rules scan                 every checkout in the workspace against the rules
   gitdcy rules scan ~/code/app --since 2026-10-24
+  gitdcy rules scan --since all     everything that ever reached a remote
+  gitdcy rules scan --mirrors /srv/forge/repositories/mirrors --format json
+                                    every bare repository there, all history
 
 The rules file is the one given with --rules, else rules_file in GitDCY's
 local.toml, else rules.toml in GitDCY's config folder. With a [hygiene] table
 in it, scan and check also remind of work left lying around: a dirty tree or a
 pull not done, commits on no remote from before today, a branch not merged
-after branch_days (3), and open pull requests (GitHub's, through gh).`).
+after branch_days (3), and open pull requests (GitHub's, through gh).
+
+What reached a host that is not self-hosted (and a push to one) is also read
+for the outside words and for personal data by its shape: a home folder's
+name in a path (/home/NAME/, /Users/NAME/, C:\Users\NAME\), a tailnet
+address (100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net) and an IBAN. A value
+on the allow list is no finding: /home/NAME (or NAME), the address or name,
+the IBAN without spaces.
+
+Each commit is read once per rules file: a scan reads only the commits it
+has not read against the same rules before (kept in the user's cache
+folder), so --since all costs a full read only after the rules change.`).
 		Sub(
 			newCmd("install").About("Write a pre-push hook and a copy of this repository's rule into its git folder, so the rule holds on a machine without the rules file"),
 			newCmd("check").
@@ -43,7 +57,9 @@ after branch_days (3), and open pull requests (GitHub's, through gh).`).
 				About("Every checkout against the rules, read only: its rule, the remotes the rule forbids, personal data in what already reached a remote, and the reminders about work left lying around").
 				Arg(
 					posArg("paths", "PATH").Values(1, -1).Help("Checkouts to read (default: --repo, else every repository in the workspace)"),
-					optArg("since", "since", "DATE").Help(`Read what reached a remote since then (git's --since: 2026-10-24, "3 days ago"; default 7 days)`),
+					optArg("since", "since", "DATE").Help(`Read what reached a remote since then (git's --since: 2026-10-24, "3 days ago"; "all" for all of it; default 7 days, all with --mirrors)`),
+					optArg("mirrors", "mirrors", "DIR").Path().Help("Read the bare repositories directly in DIR (NAME.git) instead of checkouts: all branches and tags, as published to the URL each one's config names; nothing is written in DIR"),
+					optArg("published-at", "published-at", "URL").Help("With --mirrors, where a repository whose config names no remote is published: URL followed by its name (https://github.com/example/); without it, such a repository is read as published to a host that is not self-hosted"),
 				),
 		).
 		Arg(
@@ -101,7 +117,15 @@ func runRules(m *cliMatches) error {
 		}
 		var report *ScanReport
 		if err = pathErr; err == nil {
-			if paths, err = givenOrWorkspace(paths); err == nil {
+			if mirrors := m.sub.optStr("mirrors"); mirrors != nil {
+				if len(m.sub.strs("paths")) > 0 {
+					err = errf("give checkouts or --mirrors, not both")
+				} else {
+					report, err = rulesScanMirrors(rulesPath, *mirrors, m.sub.optStr("since"), m.sub.optStr("published-at"))
+				}
+			} else if m.sub.optStr("published-at") != nil {
+				err = errf("--published-at is for --mirrors")
+			} else if paths, err = givenOrWorkspace(paths); err == nil {
 				report, err = rulesScan(rulesPath, paths, m.sub.optStr("since"), gitdcy, "gh")
 			}
 		}
@@ -335,8 +359,17 @@ func rulesPrintScan(r *ScanReport) {
 	if r.Hygiene != nil {
 		reminders = ""
 	}
-	fmt.Printf("%d checkout(s) against %s; %d commit(s) that reached a remote since %s read for personal data%s\n",
-		len(r.Checkouts), r.RulesFile, pushed, r.Since, reminders)
+	window := "since " + r.Since
+	if r.Since == scanAll {
+		window = "in all history"
+	}
+	if r.Mirrors != nil {
+		fmt.Printf("%d mirror(s) in %s against %s; %d commit(s) on their branches and tags %s read for personal data\n",
+			len(r.Checkouts), *r.Mirrors, r.RulesFile, pushed, window)
+	} else {
+		fmt.Printf("%d checkout(s) against %s; %d commit(s) that reached a remote %s read for personal data%s\n",
+			len(r.Checkouts), r.RulesFile, pushed, window, reminders)
+	}
 	// Said once here, not for every checkout on GitHub.
 	if r.PullRequests == "unknown" {
 		fmt.Printf("  open pull requests are unknown: %s (gh auth login, then scan again)\n", r.PullRequestsDetail)
@@ -362,6 +395,9 @@ func rulesPrintScan(r *ScanReport) {
 			fmt.Printf("    %s: %s\n", c.State, c.Detail)
 			continue
 		}
+		if r.Mirrors != nil && c.Detail != "" {
+			fmt.Printf("    - %s\n", c.Detail)
+		}
 		if len(c.Conflicts) > 0 {
 			fmt.Printf("    ! rules %s all match it: its pushes are refused until one is left\n", strings.Join(c.Conflicts, ", "))
 		}
@@ -386,7 +422,9 @@ func rulesPrintScan(r *ScanReport) {
 			fmt.Printf("    - %s: %s\n", reminder.Text, reminder.Fix)
 		}
 	}
-	if quiet > 0 {
+	if quiet > 0 && r.Mirrors != nil {
+		fmt.Printf("  %d more mirror(s): nothing found\n", quiet)
+	} else if quiet > 0 {
 		fmt.Printf("  %d more checkout(s): no rule and nothing left lying around\n", quiet)
 	}
 }

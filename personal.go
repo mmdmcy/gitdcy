@@ -14,6 +14,8 @@ package main
 //   - the rules file's message words (an AI tool's credit line), in the
 //     message alone: a file may quote another project's commit;
 //   - tokens and private keys of the formats in secrets.go, never allowed;
+//   - on what leaves the self-hosted hosts, home paths, tailnet addresses
+//     and IBANs, by their shape (patterns.go), unless allowed;
 //   - an author or committer the rules file's identities do not list, when
 //     it lists any (the push check only: a scan of what already reached a
 //     remote reads other people's commits too).
@@ -67,6 +69,12 @@ func (k FindingKind) label() string {
 		return "a word the rules keep out of commit messages"
 	case findingBinaryWord:
 		return "a word from the personal list (in a binary file)"
+	case findingHomePath:
+		return "a home folder's name"
+	case findingTailnet:
+		return "a tailnet address or name"
+	case findingIBAN:
+		return "a bank account number (IBAN)"
 	}
 	return "a word from the personal list"
 }
@@ -91,7 +99,11 @@ type personalConfig struct {
 	// words on a push that leaves the self-hosted hosts. Not read in binary
 	// files.
 	wholeWords []string
-	allow      []string
+	// Read for the shapes in patterns.go (home paths, tailnet addresses,
+	// IBANs), as the outside words are: on what leaves the self-hosted
+	// hosts.
+	patterns bool
+	allow    []string
 	// Words that never go in a commit message (read in the message alone).
 	messageWords []string
 	// Who may author and commit; none: no identity check.
@@ -426,6 +438,11 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 				c.findings = append(c.findings, Finding{Commit: c.short, Place: place, Kind: f.kind, Shown: f.shown})
 			}
 			if path == "" || path != config.rulesFile {
+				if config.patterns {
+					for _, f := range patternsIn(text, allowed) {
+						c.findings = append(c.findings, Finding{Commit: c.short, Place: place, Kind: f.kind, Shown: f.shown})
+					}
+				}
 				for i, word := range config.wholeWords {
 					if word = rustLower(trim(word)); word != "" && wholeWordIn(rustLower(text), word) {
 						c.findings = append(c.findings, Finding{Commit: c.short, Place: place, Kind: findingPersonalWord, Shown: personalMask(findingPersonalWord, word, len(config.words)+i)})

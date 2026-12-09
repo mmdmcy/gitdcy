@@ -355,6 +355,10 @@ allow = []
 # repository "widget" may say "widget" on github.com/example-org/widget, and
 # any other repository is still refused for it.
 outside = ["jdoe", "laptop-jane"]
+# The same pushes are read for personal data by its shape (see below): home
+# folder names, tailnet addresses, IBANs. A value that may leave goes in
+# `allow`, exactly: "/home/jdoe" (or "jdoe"), "100.101.102.103",
+# "host.tail1234.ts.net", an IBAN without spaces.
 
 # Words that never go in a commit message, matched in any case and in the
 # message alone (file content is not read for them): an AI tool's credit
@@ -396,6 +400,8 @@ gitdcy rules --format json         # the same, for scripts
 gitdcy rules install               # pre-push hook and a copy of the rule into .git/
 gitdcy rules check                 # what a push of this branch would be refused for
 gitdcy rules scan                  # every checkout in the workspace against the rules
+gitdcy rules scan --since all      # the same, over everything that ever reached a remote
+gitdcy rules scan --mirrors DIR    # every bare repository in DIR, all history
 ```
 
 `rules install` writes `.git/hooks/pre-push` and `.git/gitdcy-rules.toml`, a
@@ -416,7 +422,7 @@ rule does not allow, and reads the commits being pushed (added lines, message,
 author and committer) for private mail addresses (gmail, outlook, icloud, ...)
 that are not the repository's own git identity, and for the owner's personal
 words; a push to a remote that is not on a self-hosted host is read for the
-`outside` words as well. A binary file (one git shows as "Binary files ... differ") that a pushed
+`outside` words as well, and for personal data by its shape (below). A binary file (one git shows as "Binary files ... differ") that a pushed
 commit adds or changes has its whole new content read for the personal words
 too, as UTF-8 and as UTF-16LE (a Windows home folder path in a `.pyc`, `.pdb`
 or `.dll`), ASCII letters in any case; a finding is `PATH: a word from the
@@ -461,6 +467,34 @@ With `--format json` the result is the `gitdcy.response.v1` envelope
 included; a refusal is `data.refused = true` with one line per reason in
 `data.reasons`.
 
+### Personal data by its shape
+
+What goes to a host that is not self-hosted (a push, and in `rules scan` what
+reached such a remote) is read, where the `outside` words are, for three
+shapes no word list has to name:
+
+- `home-path`: a home folder's name in a path: `/home/NAME/`, `/Users/NAME/`,
+  `C:\Users\NAME\` (also with doubled backslashes, as JSON writes them, and
+  `C:/Users/NAME/`). The path must start there (`example.com/home/news` is a
+  URL, not a home folder). Placeholders are left alone: `user`, `username`,
+  `you`, `me`, `name`, `example`, `runner`, `runneradmin`, `ubuntu`, `root`,
+  `vagrant`, `codespace`, `node`, `app`, `builder`, `shared`, `public`,
+  `default`, `linuxbrew`, `vscode`, `gitpod`, a name starting with `your`, and
+  any name with `$`, `%`, `<`, `>`, `{`, `}`, `*` or an ellipsis in it. The
+  finding shows the folder and the name's first letter (`/home/j…`).
+- `tailnet-address`: an IPv4 address in `100.64.0.0/10` but Tailscale's
+  resolver `100.100.100.100`, an IPv6 address in `fd7a:115c:a1e0::/48`, and a
+  MagicDNS name ending in `.ts.net` (but stand-ins such as `your-tailnet.ts.net`).
+  A range written with its prefix length (`100.64.0.0/10`) is no address.
+- `iban`: a bank account number of a known country's length that passes the
+  IBAN check (mod 97), upper case, a space allowed between groups of four.
+  Shown as its country code (`NL…`).
+
+A value on `allow`, exactly and in any case, is no finding: a home folder as
+`/home/NAME` (or the `NAME` alone, for every form of it), an address or MagicDNS
+name as written, an IBAN without spaces. A self-hosted host may receive all
+three.
+
 ### Tokens and private keys
 
 The same read refuses credentials in the added lines and the message
@@ -486,30 +520,51 @@ a token. A test that needs a token-shaped value builds it at run time
 
 ### Every checkout at once
 
-`gitdcy rules scan [PATH...] [--since DATE]` reads every checkout in the
+`gitdcy rules scan [PATH...] [--since DATE|all]` reads every checkout in the
 workspace (or the ones named) against the rules, without changing anything:
 per checkout its `rule` and where it may be pushed (`push`), its `remotes` with
 `allowed` for each, the ones its rule `forbidden`s (a self-hosted-only
 repository with a public remote), whether git runs the push check there
 (`hook`), and personal data in what already reached a remote since `--since`
 (`pushed_commits`, `pushed_findings`; the last 7 days by default, a bare date
-from the start of that day; the commits on a remote that is not on a
-self-hosted host are read for the `outside` words too, each remote but for the
-repository's own name on it). The text lists only checkouts with something to
+from the start of that day, `--since all` for all of it; the commits on a
+remote that is not on a self-hosted host are read for the `outside` words and
+the shapes too, each remote but for the repository's own name on it). Words
+added to the rules file later are only found in older history by a scan that
+reaches it: run `--since all` after adding one. The text lists only checkouts with something to
 say. A missing checkout is a warning; the exit code is 0 unless the command
 itself failed.
 
 A scan reads each pushed commit once. It keeps what it found in each commit
-of the window, by commit id, in the user's cache folder (`gitdcy/pushed-read.json`
+it read, by commit id (for the pass over every remote and, apart, for the pass
+over the public ones), as long as the commit is still on a remote, in the user's cache folder (`gitdcy/pushed-read.json`
 in `$XDG_CACHE_HOME`, else `~/.cache`, on Linux; `~/Library/Caches` on macOS;
 `%LocalAppData%` on Windows). The next scan lists the commits in the window
 without their diffs and reads only the ones it has not read; the findings are
-the same as a full read gives. A change to the rules file, to the repository's
-own git identities or to gitdcy itself reads every commit in the window again,
+the same as a full read gives, and a narrower scan keeps what a wider one read,
+so a regular `--since all` reads only what was pushed since. A change to the
+rules file, to the repository's own git identities or to gitdcy itself reads
+every commit in the window again,
 and so does a rewritten history (a force push), whose commits have new ids. The
 file holds commit ids and what was found, masked as a scan shows it; removing it
 costs one full read. `rules check`, the push check, reads every commit a push
 sends that the remote does not have already, with no cache.
+
+### Mirrors
+
+`gitdcy rules scan --mirrors DIR [--since DATE] [--published-at URL]` reads
+every bare repository directly in `DIR` (`NAME.git`): a forge's pull mirrors of
+repositories that have no checkout anywhere. All branches and tags are read,
+all history unless `--since` narrows it, as published to the URL the
+repository's own config names for a remote (`origin` first): the self-hosted
+test, the `outside` words (but for its own name), the shapes and `allow` apply
+as for a pushed checkout. A repository whose config names no remote is
+published at `--published-at` followed by its name (`--published-at
+https://github.com/example-org/`), else read as published to a host that is not
+self-hosted, which its `detail` says. Nothing is written in `DIR`; what was read
+is kept in the same cache as above, so a repeated scan reads only new commits.
+The JSON is the scan's own, one entry of `checkouts` per repository, with
+`data.mirrors` set; mirrors have no rule and no reminders.
 
 ### No dirty dishes
 

@@ -8,10 +8,13 @@ package main
 // pushed.go), and the reminders about work left lying around (hygiene.go).
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +24,8 @@ const (
 	// scanSince is how far back pushed commits are read for personal data
 	// without --since.
 	scanSince = "7 days ago"
+	// scanAll is --since for everything that reached a remote.
+	scanAll = "all"
 	// scanWorkers is how many checkouts are read at the same time.
 	scanWorkers   = 8
 	scanGHTimeout = 20 * time.Second
@@ -62,8 +67,12 @@ type CheckoutScan struct {
 type ScanReport struct {
 	RulesFile      string `json:"rules_file"`
 	RulesFileFound bool   `json:"rules_file_found"`
-	// What already reached a remote is read from this on (git's --since).
+	// What already reached a remote is read from this on (git's --since;
+	// "all": all of it).
 	Since string `json:"since"`
+	// With --mirrors, the folder whose bare repositories were read: each
+	// is an entry of checkouts, with no rule and no reminders.
+	Mirrors *string `json:"mirrors,omitempty"`
 	// The [hygiene] settings; null when the rules file has none (no
 	// reminders).
 	Hygiene *HygieneRules `json:"hygiene"`
@@ -96,6 +105,9 @@ func scanSinceText(since *string) string {
 		return scanSince
 	}
 	day := trim(*since)
+	if strings.EqualFold(day, scanAll) {
+		return scanAll
+	}
 	if len(day) == 10 && strings.Trim(day, "0123456789-") == "" {
 		return day + " 00:00"
 	}
@@ -265,8 +277,9 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 	base := pushedBase(rulesPath)
 	type done struct {
 		found CheckoutScan
-		// What to keep of its pushed commits; nil when they were not read.
-		kept *pushedRead
+		// What to keep of its pushed commits, by cache key; nil when they
+		// were not read.
+		kept map[string]*pushedRead
 	}
 	results := scanParallel(jobs, func(j job) done {
 		found := CheckoutScan{Path: j.given}
@@ -308,19 +321,21 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 			config.allow = append(append([]string{}, config.allow...), report.Rule.Allow...)
 		}
 		allowed := personalOwnIdentities(root, config.allow)
-		var kept *pushedRead
+		kept := map[string]*pushedRead{}
 		if !pushedFromHere(report.repo.gitDir) {
 			off := "nothing was pushed from this checkout, so what is on its remotes came by fetch, someone else's"
 			found.PushedOff = &off
 		} else {
-			commits, findings, read, err := pushedScan(root, sinceText, config, allowed, pushedAgainst(base, allowed), cache.Checkouts[root])
+			against := pushedAgainst(base, allowed)
+			commits, findings, read, err := pushedScan(root, []string{"--remotes"}, sinceText, config, allowed, against, cache.Checkouts[root])
 			if err != nil {
 				found.Detail = "what reached a remote could not be read: " + scanFirstLine(chainText(err))
 			} else {
-				found.PushedCommits, found.PushedFindings, kept = commits, findings, read
+				found.PushedCommits, found.PushedFindings = commits, findings
+				kept[root] = read
 			}
-			if file != nil && len(file.Outside) > 0 {
-				outside, err := scanOutside(root, report.repo.remotes, file.Selfhosted, file.Outside, sinceText, config.rulesFile, allowed)
+			if file != nil {
+				outside, err := scanOutside(root, report.repo.remotes, file.Selfhosted, file.Outside, sinceText, config.rulesFile, allowed, against, cache.Checkouts, kept)
 				if err != nil {
 					found.Detail = "what reached a public remote could not be read: " + scanFirstLine(chainText(err))
 				} else {
@@ -357,16 +372,11 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 	checkouts := make([]CheckoutScan, len(results))
 	for i, r := range results {
 		checkouts[i] = r.found
-		if r.kept != nil {
-			cache.Checkouts[r.found.Repository] = r.kept
+		for key, read := range r.kept {
+			cache.Checkouts[key] = read
 		}
 	}
-	// A checkout that is gone keeps nothing.
-	for root := range cache.Checkouts {
-		if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
-			delete(cache.Checkouts, root)
-		}
-	}
+	scanForget(cache)
 	pushedSave(cachePath, cache)
 	return &ScanReport{
 		FetchRefused:       scanFetchRefused(refusals, checkouts),
@@ -382,6 +392,17 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 		AllowedIdentities:  identities,
 		Checkouts:          checkouts,
 	}, nil
+}
+
+// scanForget drops what the cache keeps for checkouts (and mirrors) that
+// are gone.
+func scanForget(cache *pushedCache) {
+	for key := range cache.Checkouts {
+		root, _, _ := strings.Cut(key, "\x00")
+		if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
+			delete(cache.Checkouts, key)
+		}
+	}
 }
 
 // scanFetchRefused is each refusing host with the checkouts it left stale,
@@ -422,11 +443,14 @@ func scanStaleText(f FetchRefused) string {
 }
 
 // scanOutside reads the commits on the checkout's remotes that are not on
-// a self-hosted host for the outside words, from since on, each remote for
-// the words outsideWordsFor gives it (remotes given the same words are read
-// together). Only those words are reported here: the pass over every
-// remote finds the rest.
-func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []string, since, rulesFile string, allowed map[string]bool) ([]Finding, error) {
+// a self-hosted host for the outside words and for the shapes in
+// patterns.go, from since on, each remote for the words outsideWordsFor
+// gives it (remotes given the same words are read together). Only those
+// findings are reported here: the pass over every remote finds the rest.
+// Each group's commits go through the cache as the pass over every remote
+// does (cache, under the checkout's top folder and the group's words); what
+// to keep is added to kept.
+func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []string, since, rulesFile string, allowed map[string]bool, against string, cache, kept map[string]*pushedRead) ([]Finding, error) {
 	var keys []string
 	groups := map[string][]string{}
 	words := map[string][]string{}
@@ -445,22 +469,163 @@ func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []strin
 	var findings []Finding
 	seen := map[Finding]bool{}
 	for _, key := range keys {
-		revs := append(groups[key], "--since="+since)
-		commits, err := personalLog(root, revs, "", personalConfig{wholeWords: words[key], rulesFile: rulesFile}, allowed)
+		sum := sha256.Sum256([]byte(key))
+		at := root + "\x00outside\x00" + hex.EncodeToString(sum[:8])
+		config := personalConfig{wholeWords: words[key], patterns: true, rulesFile: rulesFile}
+		_, found, read, err := pushedScan(root, groups[key], since, config, allowed, against, cache[at])
 		if err != nil {
 			return nil, err
 		}
-		for _, c := range commits {
-			for _, f := range c.findings {
-				if f.Kind == findingPersonalWord {
-					f.Commit = c.short
-					if !seen[f] {
-						seen[f] = true
-						findings = append(findings, f)
-					}
-				}
+		kept[at] = read
+		for _, f := range scanOutsideKinds(found) {
+			if !seen[f] {
+				seen[f] = true
+				findings = append(findings, f)
 			}
 		}
 	}
 	return findings, nil
+}
+
+// scanOutsideKinds is the findings only a read for what leaves the
+// self-hosted hosts makes: the outside words and the shapes.
+func scanOutsideKinds(found []Finding) []Finding {
+	var out []Finding
+	for _, f := range found {
+		switch f.Kind {
+		case findingPersonalWord, findingHomePath, findingTailnet, findingIBAN:
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// scanMirrorOff is why a mirror has no reminders.
+const scanMirrorOff = "a bare mirror: no work tree, so no reminders"
+
+// rulesScanMirrors reads every bare repository directly in dir (NAME.git)
+// against the rules file at rulesPath, read only: all its branches and tags,
+// as published to the URL its config names for a remote (origin first), else
+// publishedAt followed by its name (without .git), else to a host that is
+// not self-hosted (read for everything; its name still counts as its own).
+// The whole history by default; since narrows it. Nothing is written in
+// dir: what was read is kept in the user's cache folder.
+func rulesScanMirrors(rulesPath, dir string, since, publishedAt *string) (*ScanReport, error) {
+	file, err := readRules(rulesPath)
+	if err != nil {
+		return nil, err
+	}
+	sinceText := scanAll
+	if since != nil {
+		sinceText = scanSinceText(since)
+	}
+	dir = expandHome(dir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, wrap(err, "reading the mirrors in "+dir)
+	}
+	var paths []string
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".git") && rulesIsDir(joinPath(dir, entry.Name())) {
+			paths = append(paths, joinPath(dir, entry.Name()))
+		}
+	}
+	config := personalConfig{}
+	var selfhosted, outside []string
+	if file != nil {
+		config = personalConfig{words: file.Personal, allow: file.Allow, messageWords: file.MessageWords, rulesFileAllow: file.ruleAllows()}
+		selfhosted, outside = file.Selfhosted, file.Outside
+	}
+	cachePath := pushedPath()
+	cache := pushedLoad(cachePath)
+	base := pushedBase(rulesPath)
+	type done struct {
+		found CheckoutScan
+		key   string
+		kept  *pushedRead
+	}
+	results := scanParallel(paths, func(path string) done {
+		found := CheckoutScan{Path: path, Repository: path, State: "ok"}
+		off := scanMirrorOff
+		found.HygieneOff = &off
+		name := strings.TrimSuffix(filepath.Base(path), ".git")
+		url, known := scanMirrorURL(path)
+		if !known && publishedAt != nil && trim(*publishedAt) != "" {
+			url, known = trim(*publishedAt)+name, true
+		}
+		config := config
+		config.rulesFile = personalRulesFile(rulesPath, path)
+		outsideURL := name
+		if known {
+			shown := normalizeURL(url)
+			found.Remotes = []RemoteState{{Name: "origin", URL: &shown, Allowed: true}}
+			outsideURL = url
+		} else {
+			found.Detail = "its config names no remote URL: read as published to a host that is not self-hosted (--published-at names where)"
+		}
+		if file != nil && (!known || !remoteSelfhosted(url, selfhosted)) {
+			config.wholeWords = outsideWordsFor(outside, outsideURL)
+			config.patterns = true
+		}
+		allowed := personalOwnIdentities(path, config.allow)
+		key := personalResolve(path) + "\x00mirror"
+		against := pushedAgainst(base+"\x00mirror\x00"+outsideURL, allowed)
+		commits, findings, read, err := pushedScan(path, []string{"--branches", "--tags"}, sinceText, config, allowed, against, cache.Checkouts[key])
+		if err != nil {
+			found.State, found.Detail = "error", "could not be read: "+scanFirstLine(chainText(err))
+			return done{found, key, nil}
+		}
+		found.PushedCommits, found.PushedFindings = commits, findings
+		return done{found, key, read}
+	})
+	checkouts := make([]CheckoutScan, len(results))
+	for i, r := range results {
+		checkouts[i] = r.found
+		if r.kept != nil {
+			cache.Checkouts[r.key] = r.kept
+		}
+	}
+	scanForget(cache)
+	pushedSave(cachePath, cache)
+	identities := []string{}
+	if file != nil {
+		identities = append(identities, file.Identities...)
+	}
+	return &ScanReport{
+		FetchRefused:      []FetchRefused{},
+		RulesFile:         rulesPath,
+		RulesFileFound:    file != nil,
+		Since:             sinceText,
+		Mirrors:           &dir,
+		PullRequests:      "not-asked",
+		PersonalWords:     len(config.words),
+		AllowedAddresses:  len(config.allow),
+		MessageWords:      len(config.messageWords),
+		AllowedIdentities: identities,
+		Checkouts:         checkouts,
+	}, nil
+}
+
+// scanMirrorURL is the URL the bare repository at path names for a remote
+// in its own config file (origin first, else the first one), and whether it
+// names one.
+func scanMirrorURL(path string) (string, bool) {
+	out, err := gitOutput(path, "config", "--file", joinPath(path, "config"), "--get-regexp", `^remote\..*\.url$`)
+	if err != nil {
+		return "", false
+	}
+	first := ""
+	for _, line := range lines(out) {
+		key, value, ok := strings.Cut(trim(line), " ")
+		if !ok || trim(value) == "" {
+			continue
+		}
+		if key == "remote.origin.url" {
+			return trim(value), true
+		}
+		if first == "" {
+			first = trim(value)
+		}
+	}
+	return first, first != ""
 }
