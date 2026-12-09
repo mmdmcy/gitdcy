@@ -38,7 +38,7 @@ var patternPlaceholders = []string{
 	"ubuntu", "root", "vagrant", "codespace", "node", "app", "builder", "shared",
 	"public", "default", "linuxbrew", "vscode", "gitpod", "test", "tester",
 	"admin", "administrator", "guest", "someone", "owner", "janedoe", "johndoe",
-	"jane", "john", "alice", "bob", "carol", "dave", "eve", "mallory",
+	"jane", "john",
 }
 
 var (
