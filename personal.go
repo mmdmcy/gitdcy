@@ -460,7 +460,9 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 			commits = append(commits, personalCommit{})
 			return
 		}
-		c := personalCommit{id: parts[0], short: parts[1]}
+		// Copies: a part of the record would keep the whole record, its
+		// diff included, alive as long as the commit is kept.
+		c := personalCommit{id: strings.Clone(parts[0]), short: strings.Clone(parts[1])}
 		diff := parts[5]
 		// The file the diff is at; "" for the author, committer and message.
 		path := ""
@@ -500,7 +502,7 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 		if len(config.identities) > 0 {
 			for i, place := range []string{"author", "committer"} {
 				if !identityAllowed(parts[2+i], config.identities) {
-					c.findings = append(c.findings, Finding{Commit: c.short, Place: place, Kind: findingIdentity, Shown: identityShown(parts[2+i])})
+					c.findings = append(c.findings, Finding{Commit: c.short, Place: place, Kind: findingIdentity, Shown: strings.Clone(identityShown(parts[2+i]))})
 				}
 			}
 		}
@@ -532,7 +534,7 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 			} else if strings.HasPrefix(line, "Binary files ") && strings.HasSuffix(line, " differ") {
 				// A deleted file's new blob is all zeros: nothing is added.
 				if blob != "" && !rulesIsZero(blob) && header != config.rulesFile && len(config.words) > 0 {
-					binaries = append(binaries, binaryBlob{commit: len(commits), path: header, id: blob})
+					binaries = append(binaries, binaryBlob{commit: len(commits), path: strings.Clone(header), id: strings.Clone(blob)})
 				}
 				header, blob = "", ""
 			} else if file, ok := strings.CutPrefix(line, "+++ b/"); ok {
