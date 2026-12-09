@@ -26,6 +26,7 @@ package main
 // refusal does not print the data it refuses.
 
 import (
+	"bytes"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -365,6 +366,59 @@ func personalDefaultRange(repo string) []string {
 	return []string{"HEAD", "--not", "--remotes"}
 }
 
+// personalRecords splits git log's output, as it is written, into its
+// records (each after a record separator), and gives each to each once the
+// next one starts (or flush is called). A diff line or a message can hold
+// the record separator too: a part that does not start as a commit does
+// (personalHeader) belongs to the record before it.
+type personalRecords struct {
+	buf     []byte
+	pending string
+	started bool
+	have    bool
+	each    func(string)
+}
+
+func (r *personalRecords) Write(p []byte) (int, error) {
+	r.buf = append(r.buf, p...)
+	for {
+		at := bytes.IndexByte(r.buf, 0x1e)
+		if at < 0 {
+			return len(p), nil
+		}
+		part := r.buf[:at]
+		r.buf = r.buf[at+1:]
+		if r.started {
+			r.part(lossy(part))
+		}
+		r.started = true
+	}
+}
+
+func (r *personalRecords) part(part string) {
+	switch {
+	case !r.have:
+		r.pending, r.have = part, true
+	case personalHeader(part):
+		r.each(r.pending)
+		r.pending = part
+	default:
+		r.pending += "\x1e" + part
+	}
+}
+
+// flush gives the last record.
+func (r *personalRecords) flush() {
+	if r.started {
+		r.part(lossy(r.buf))
+	}
+	r.buf = nil
+	if r.have {
+		r.each(r.pending)
+		r.have = false
+	}
+}
+
 // personalCommit is one commit read for personal data.
 type personalCommit struct {
 	// The full commit id, and the abbreviated one findings name.
@@ -393,27 +447,18 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
-	out, err := runGit(cmd)
-	if err != nil {
-		return nil, err
-	}
-	var records []string
-	for i, record := range strings.Split(lossy(out.Stdout), "\x1e")[1:] {
-		if i > 0 && !personalHeader(record) {
-			records[len(records)-1] += "\x1e" + record
-			continue
-		}
-		records = append(records, record)
-	}
-	commits := make([]personalCommit, 0, len(records))
+	var commits []personalCommit
 	// Binary files whose new content is read for the personal words, once
 	// every commit is parsed.
 	var binaries []binaryBlob
-	for _, record := range records {
+	// Each commit is read as git gives it, never the whole output at once:
+	// the full history of a large repository is gigabytes of diff.
+	records := &personalRecords{}
+	records.each = func(record string) {
 		parts := strings.SplitN(record, "\x1f", 6)
 		if len(parts) < 6 {
 			commits = append(commits, personalCommit{})
-			continue
+			return
 		}
 		c := personalCommit{id: parts[0], short: parts[1]}
 		diff := parts[5]
@@ -511,6 +556,16 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 		}
 		commits = append(commits, c)
 	}
+	cmd.Stdout = records
+	out, err := runGit(cmd)
+	if err != nil {
+		return nil, err
+	}
+	// A bounded run (GITDCY_READ_ONLY_STATUS) keeps the output itself.
+	if len(out.Stdout) > 0 {
+		records.Write(out.Stdout)
+	}
+	records.flush()
 	if len(binaries) > 0 {
 		found, err := binaryWords(repo, binaries, config.words)
 		if err != nil {
