@@ -35,7 +35,8 @@ const (
 var patternPlaceholders = []string{
 	"user", "username", "you", "me", "name", "example", "runner", "runneradmin",
 	"ubuntu", "root", "vagrant", "codespace", "node", "app", "builder", "shared",
-	"public", "default", "linuxbrew", "vscode", "gitpod",
+	"public", "default", "linuxbrew", "vscode", "gitpod", "test", "tester",
+	"admin", "administrator", "guest",
 }
 
 var (
@@ -105,7 +106,9 @@ func patternsIn(line string, allowed map[string]bool) []personalFound {
 			continue
 		}
 		addr, err := netip.ParseAddr(line[start:end])
-		if err != nil || !patternTailnet4.Contains(addr) || addr == patternResolver {
+		// The range's first and last address name the range, not a device.
+		if err != nil || !patternTailnet4.Contains(addr) || addr == patternResolver ||
+			addr == patternTailnet4.Addr() || addr == patternTailnetLast {
 			continue
 		}
 		add(findingTailnet, addr.String(), "100.…", addr.String())
@@ -162,7 +165,8 @@ var (
 	patternTailnet4 = netip.MustParsePrefix("100.64.0.0/10")
 	patternTailnet6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
 	// Tailscale's DNS resolver, the same address on every tailnet.
-	patternResolver = netip.MustParseAddr("100.100.100.100")
+	patternResolver    = netip.MustParseAddr("100.100.100.100")
+	patternTailnetLast = netip.MustParseAddr("100.127.255.255")
 )
 
 // patternHomeName reports whether name could be a person's home folder:
@@ -170,6 +174,11 @@ var (
 // names take.
 func patternHomeName(name string) bool {
 	if name == "" || strings.ContainsAny(name, "$%<>{}*…") || strings.Contains(name, "..") || !patternName.MatchString(name) {
+		return false
+	}
+	// One letter (/home/u/) is a stand-in; a dot first (/home/.config/)
+	// is a folder written without its home.
+	if len(name) == 1 || name[0] == '.' {
 		return false
 	}
 	lower := strings.ToLower(name)
@@ -180,7 +189,7 @@ func patternHomeName(name string) bool {
 // MagicDNS name is a documentation stand-in (your-tailnet, tailxxxx).
 func patternTailnetPlaceholder(label string) bool {
 	switch label {
-	case "tailnet", "tailnet-name", "my-tailnet", "mytailnet", "example", "tail-scale":
+	case "tail", "tailnet", "tailnet-name", "my-tailnet", "mytailnet", "example", "tail-scale":
 		return true
 	}
 	return strings.HasPrefix(label, "your") || strings.Contains(label, "example") || strings.Contains(label, "xxxx")

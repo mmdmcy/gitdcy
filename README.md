@@ -479,13 +479,15 @@ shapes no word list has to name:
   URL, not a home folder). Placeholders are left alone: `user`, `username`,
   `you`, `me`, `name`, `example`, `runner`, `runneradmin`, `ubuntu`, `root`,
   `vagrant`, `codespace`, `node`, `app`, `builder`, `shared`, `public`,
-  `default`, `linuxbrew`, `vscode`, `gitpod`, a name starting with `your`, and
-  any name with `$`, `%`, `<`, `>`, `{`, `}`, `*` or an ellipsis in it. The
+  `default`, `linuxbrew`, `vscode`, `gitpod`, `test`, `tester`, `admin`,
+  `administrator`, `guest`, a name starting with `your`, a name of one letter
+  or starting with a dot, and any name with `$`, `%`, `<`, `>`, `{`, `}`, `*` or an ellipsis in it. The
   finding shows the folder and the name's first letter (`/home/j…`).
 - `tailnet-address`: an IPv4 address in `100.64.0.0/10` but Tailscale's
   resolver `100.100.100.100`, an IPv6 address in `fd7a:115c:a1e0::/48`, and a
   MagicDNS name ending in `.ts.net` (but stand-ins such as `your-tailnet.ts.net`).
-  A range written with its prefix length (`100.64.0.0/10`) is no address.
+  A range written with its prefix length (`100.64.0.0/10`), or by its first
+  and last address, is no address.
 - `iban`: a bank account number of a known country's length that passes the
   IBAN check (mod 97), upper case, a space allowed between groups of four.
   Shown as its country code (`NL…`).

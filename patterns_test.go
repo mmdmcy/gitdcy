@@ -55,10 +55,10 @@ func TestPatternsLeavePlaceholdersAndRangesAlone(t *testing.T) {
 		"/home/user/.config", "/home/USERNAME/x", "/home/$USER/x", "/home/${USER}/x", "/home/<name>/x",
 		"/home/%USERNAME%/x", "/home/…/x", "/home/runner/work", "/home/linuxbrew/.linuxbrew",
 		"/Users/Shared/x", `C:\Users\Public\x`, `C:\Users\Default\x`, `C:\Users\All Users\x`,
-		"/home/your-name/x", "/home/*/x", "~/x and $HOME/x",
+		"/home/your-name/x", "/home/*/x", "/home/u/x", "/home/.config/x", `C:\Users\Administrator\x`, "/Users/.../x", "~/x and $HOME/x",
 		"https://example.com/home/news/", "https://example.com/Users/123/profile", "api/home/x",
 		"/var/home", "/home", "/home/",
-		"resolver 100.100.100.100", "range 100.64.0.0/10", "8.8.8.8 and 192.168.1.10 and 100.63.255.255 and 100.128.0.1",
+		"resolver 100.100.100.100", "100.64.0.0 to 100.127.255.255", "here.tail.ts.net", "range 100.64.0.0/10", "8.8.8.8 and 192.168.1.10 and 100.63.255.255 and 100.128.0.1",
 		"version 1.100.101.102.103", "fd7a:115c:a1e0::/48", "*.ts.net", "your-tailnet.ts.net", "machine.tailnet-name.ts.net",
 		"example.ts.net.au", "NL91ABNA0417164301", "NL91ABNA041716430", "XX91ABNA0417164300", "sha NL91ABNA0417164300X",
 	} {
