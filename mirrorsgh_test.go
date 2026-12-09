@@ -210,9 +210,10 @@ func TestRulesCmdMirrorsOfAForkReadTheOwnersCommitsAndAPrivateOneAsSelfHosted(t 
 	if mirrorsKinds(private) != "" || rulesAt(private, "visibility") != "private" || rulesAt(private, "pushed_commits") != float64(4) {
 		t.Errorf("a private one is read as on a self-hosted host: %s %v", mirrorsKinds(private), private)
 	}
-	// Three: the first commit is the git identity's too.
-	if mirrorsKinds(fork) != "home-path@own.txt:1,home-path@picked.txt:1" || rulesAt(fork, "fork") != true || rulesAt(fork, "pushed_commits") != float64(3) {
-		t.Errorf("a fork: the owner's authored and committed commits alone: %s %v", mirrorsKinds(fork), fork)
+	// Two: the first commit is the git identity's too; the one the owner only
+	// cherry-picked (picked.txt) is upstream's work.
+	if mirrorsKinds(fork) != "home-path@own.txt:1" || rulesAt(fork, "fork") != true || rulesAt(fork, "pushed_commits") != float64(2) {
+		t.Errorf("a fork: the owner's authored commits alone: %s %v", mirrorsKinds(fork), fork)
 	}
 	if mirrorsKinds(gone) != all || rulesAt(gone, "visibility") != nil || rulesAt(gone, "fork") != nil {
 		t.Errorf("one GitHub does not list is read as before: %v", gone)
@@ -225,7 +226,7 @@ func TestRulesCmdMirrorsOfAForkReadTheOwnersCommitsAndAPrivateOneAsSelfHosted(t 
 	for key, read := range cache.Checkouts {
 		if strings.HasSuffix(key, "\x00mirror\x00fork") {
 			forkKey = key
-			if len(read.Commits) != 3 {
+			if len(read.Commits) != 2 {
 				t.Fatalf("the fork's own commits are kept: %v", read.Commits)
 			}
 			for id := range read.Commits {
@@ -241,7 +242,7 @@ func TestRulesCmdMirrorsOfAForkReadTheOwnersCommitsAndAPrivateOneAsSelfHosted(t 
 	f.s.commitAs(f.work, nil, "mine.txt", "/home/alice/mine\n")
 	f.s.ok(f.work, "push", "-q", filepath.Join(f.mirrors, "fork.git"), "main")
 	fork = mirrorsByName(f.scan())["fork"]
-	if mirrorsKinds(fork) != "home-path@mine.txt:1,home-path@planted,home-path@planted,home-path@planted" || rulesAt(fork, "pushed_commits") != float64(4) {
+	if mirrorsKinds(fork) != "home-path@mine.txt:1,home-path@planted,home-path@planted" || rulesAt(fork, "pushed_commits") != float64(3) {
 		t.Errorf("only the new commit is read: %s", mirrorsKinds(fork))
 	}
 	// --github-owner names the owner whatever the folder is called.
@@ -291,7 +292,7 @@ func TestRulesCmdMirrorsAForkIsNotReadForWhatGitHubCommittedForOthers(t *testing
 	f.s.ok(f.work, "push", "-q", filepath.Join(f.mirrors, "fork.git"), "main")
 	f.gh("#!/bin/sh\ncat <<'EOF'\n" + mirrorsGHList + "\nEOF\n")
 	fork := mirrorsByName(f.scan())["fork"]
-	if got := mirrorsKinds(fork); got != "home-path@own.txt:1,home-path@picked.txt:1" || rulesAt(fork, "pushed_commits") != float64(3) {
+	if got := mirrorsKinds(fork); got != "home-path@own.txt:1" || rulesAt(fork, "pushed_commits") != float64(2) {
 		t.Errorf("%s %v", got, rulesAt(fork, "pushed_commits"))
 	}
 }

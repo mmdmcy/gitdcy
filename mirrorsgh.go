@@ -140,8 +140,9 @@ func mirrorsIdentities(file *RulesFile) []string {
 }
 
 // mirrorsFilters is git log's words that select the commits one of
-// addresses (or owner's GitHub no-reply address) authored, and those one of
-// them committed: two passes, whose union is read.
+// addresses (or owner's GitHub no-reply address) authored. A commit the owner
+// only committed (rebased or cherry-picked) is upstream's work: its content
+// and author are not the owner's.
 func mirrorsFilters(addresses []string, owner string) [][]string {
 	var patterns []string
 	for _, address := range addresses {
@@ -150,11 +151,9 @@ func mirrorsFilters(addresses []string, owner string) [][]string {
 	if owner != "" {
 		patterns = append(patterns, "<([0-9]+\\+)?"+regexp.QuoteMeta(strings.ToLower(owner))+"@users\\.noreply\\.github\\.com>")
 	}
-	var author, committer []string
-	for _, p := range patterns {
-		author = append(author, "--author="+p)
-		committer = append(committer, "--committer="+p)
-	}
 	words := []string{"--extended-regexp", "--regexp-ignore-case"}
-	return [][]string{append(append([]string{}, words...), author...), append(append([]string{}, words...), committer...)}
+	for _, p := range patterns {
+		words = append(words, "--author="+p)
+	}
+	return [][]string{words}
 }

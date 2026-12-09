@@ -580,9 +580,9 @@ repository by name in any case:
 - a private (or internal) repository is read as one on a self-hosted host:
   for private mail addresses, the personal words and tokens, not for the
   `outside` words or the shapes;
-- of a fork, only the commits one of the owner's identities authored or
-  committed are read (git's own `--author` and `--committer`, the union of
-  the two): the global git identities, the rules file's `identities` (its own
+- of a fork, only the commits one of the owner's identities authored are
+  read (git's own `--author`; a commit the owner only rebased or
+  cherry-picked is upstream's work): the global git identities, the rules file's `identities` (its own
   and its rules'), the identity profiles in `local.toml`, and GitHub's
   no-reply addresses `NAME@users.noreply.github.com` and
   `ID+NAME@users.noreply.github.com`. The upstream authors' commits are theirs;
