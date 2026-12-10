@@ -1157,10 +1157,14 @@ func TestRulesCmdARulesOwnAllowHoldsForItsRepositoryAlone(t *testing.T) {
 	if out := s.gitdcy(other, "rules", "check"); out.code != 1 {
 		t.Fatalf("another repository does not get the rule's allow: %s", out.text())
 	}
-	if _, err := rulesParse("[[repo]]\nname = \"a\"\nremotes = [\"x\"]\nallow = [\"nobody\"]\n"); err == nil {
-		file, _ := rulesParse("[[repo]]\nname = \"a\"\nremotes = [\"x\"]\nallow = [\"nobody\"]\n")
-		if err := file.validate(); err == nil || !strings.Contains(err.Error(), "not a mail address") {
-			t.Errorf("an allow entry without @ is refused: %v", err)
+	// A rule's allow takes what the file's allow takes, a home path too; an
+	// empty value is refused.
+	if file, err := rulesParse("[[repo]]\nname = \"a\"\nremotes = [\"x\"]\nallow = [\"/home/user\"]\n"); err != nil || file.validate() != nil {
+		t.Errorf("a rule's allow refuses a home path: %v", err)
+	}
+	if file, err := rulesParse("[[repo]]\nname = \"a\"\nremotes = [\"x\"]\nallow = [\" \"]\n"); err == nil {
+		if err := file.validate(); err == nil || !strings.Contains(err.Error(), "empty value in allow") {
+			t.Errorf("an empty allow value is not refused: %v", err)
 		}
 	}
 }

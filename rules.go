@@ -344,9 +344,11 @@ func (f *RulesFile) validate() error {
 		if err := identitiesValid("rule "+name+": identities", rule.Identities); err != nil {
 			return err
 		}
-		for _, address := range rule.Allow {
-			if !strings.Contains(trim(address), "@") {
-				return errf("rule %s: allow = \"%s\" is not a mail address", name, address)
+		// A rule's allow takes what the file's allow takes: a mail address,
+		// a home path or its name, a tailnet address or name, an IBAN.
+		for _, value := range rule.Allow {
+			if trim(value) == "" {
+				return errf("rule %s: an empty value in allow", name)
 			}
 		}
 	}

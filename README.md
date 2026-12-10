@@ -378,8 +378,9 @@ protected = ["main"]
 note = "Customer data: it stays on our own forge."
 # This repository's own identities, in place of the list above.
 identities = ["Jane Doe <jane@example.com>", "Sam Roe <sam@example.com>"]
-# Private mail addresses allowed in this repository's commits alone, on top of
-# the file's allow (a service account's address in a private audit).
+# Values allowed in this repository alone, on top of the file's allow, of the
+# same kinds: a service account's address in a private audit, or a made-up
+# home folder in a test.
 allow = ["billing@example.com"]
 ```
 
