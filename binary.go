@@ -139,18 +139,40 @@ func binaryWords(repo string, blobs []binaryBlob, words []string) ([][]int, erro
 			ids = append(ids, b.id)
 		}
 	}
+	byID := map[string][]int{}
+	err := catFileEach(repo, ids, func(id string, _ int64, body io.Reader) error {
+		found, err := binaryFind(body, patterns)
+		byID[id] = found
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]int, len(blobs))
+	for i, b := range blobs {
+		out[i] = byID[b.id]
+	}
+	return out, nil
+}
+
+// catFileEach streams each blob's content from one `git cat-file --batch`
+// to each, with the blob's size; what each leaves unread is skipped. A blob
+// git cannot give is an error: it was not checked.
+func catFileEach(repo string, ids []string, each func(id string, size int64, body io.Reader) error) error {
+	if len(ids) == 0 {
+		return nil
+	}
 	cmd := gitCommand(repo, "cat-file", "--batch")
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, wrap(err, "read binary files")
+		return wrap(err, "read binary files")
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, wrap(err, "run git cat-file")
+		return wrap(err, "run git cat-file")
 	}
-	byID := map[string][]int{}
 	readErr := func() error {
 		in := bufio.NewReaderSize(pipe, binaryChunk)
 		for _, id := range ids {
@@ -160,15 +182,17 @@ func binaryWords(repo string, blobs []binaryBlob, words []string) ([][]int, erro
 			}
 			fields := strings.Fields(header)
 			if len(fields) != 3 {
-				return errf("binary file blob %s could not be read (git cat-file: %s), so it was not checked for the personal words", id, trim(header))
+				return errf("binary file blob %s could not be read (git cat-file: %s), so it was not checked", id, trim(header))
 			}
 			size, err := strconv.ParseInt(fields[2], 10, 64)
 			if err != nil {
 				return errf("git cat-file gave no size for blob %s: %s", id, trim(header))
 			}
 			body := &binaryCounter{r: io.LimitReader(in, size)}
-			found, err := binaryFind(body, patterns)
-			if err != nil {
+			if err := each(id, size, body); err != nil {
+				return wrapf(err, "reading blob %s", id)
+			}
+			if _, err := io.Copy(io.Discard, body); err != nil {
 				return wrapf(err, "reading blob %s", id)
 			}
 			if body.n != size {
@@ -177,21 +201,16 @@ func binaryWords(repo string, blobs []binaryBlob, words []string) ([][]int, erro
 			if _, err := in.Discard(1); err != nil { // the newline after it
 				return errf("git cat-file stopped inside blob %s", id)
 			}
-			byID[id] = found
 		}
 		return nil
 	}()
 	if readErr != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		return nil, readErr
+		return readErr
 	}
 	if err := cmd.Wait(); err != nil {
-		return nil, errf("git cat-file failed: %s", trim(stderr.String()))
+		return errf("git cat-file failed: %s", trim(stderr.String()))
 	}
-	out := make([][]int, len(blobs))
-	for i, b := range blobs {
-		out[i] = byID[b.id]
-	}
-	return out, nil
+	return nil
 }

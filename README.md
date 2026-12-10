@@ -380,8 +380,9 @@ note = "Customer data: it stays on our own forge."
 identities = ["Jane Doe <jane@example.com>", "Sam Roe <sam@example.com>"]
 # Values allowed in this repository alone, on top of the file's allow, of the
 # same kinds: a service account's address in a private audit, or a made-up
-# home folder in a test.
-allow = ["billing@example.com"]
+# home folder in a test; also the path of a program or large file that
+# belongs here (a folder ends in "/").
+allow = ["billing@example.com", "testdata/fixtures/"]
 ```
 
 `git rev-list --max-parents=0 HEAD` shows a repository's first commit. A rule
@@ -467,6 +468,24 @@ With `--format json` the result is the `gitdcy.response.v1` envelope
 (operations `rules`, `rules.install`, `rules.check`, `rules.scan`), errors
 included; a refusal is `data.refused = true` with one line per reason in
 `data.reasons`.
+
+### Programs and large files
+
+Every push, wherever it goes, is refused for a file a pushed commit adds or
+changes that is a compiled program or larger than 10 MiB: build output, which
+git keeps in the history for good. A program is known by its first bytes:
+ELF (Linux), PE (`MZ`, Windows) or Mach-O (macOS, a universal binary too;
+a Java class file starts the same). Only files git shows as binary are read
+for them, four bytes each; a file's size comes from `git cat-file
+--batch-check`. A finding is `PATH: an executable program (ELF, 30.1 MiB)`
+(kind `executable`) or `PATH: a file over 10 MiB (12.0 MiB)` (kind
+`large-file`), and the refusal gives the fix: `git rm --cached PATH`, amend
+or rebase the commit, and add the file to `.gitignore`. A deletion adds
+nothing. A file that belongs in the repository goes in `allow`, the
+repository rule's or the file's: its path exactly, as git shows it from the
+repository's top (`tools/helper.exe`), or a folder ending in `/`
+(`testdata/fixtures/`). What already reached a remote is not read for them
+(`rules scan`).
 
 ### Personal data by its shape
 

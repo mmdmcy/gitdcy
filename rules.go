@@ -1400,6 +1400,8 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 		}
 	}
 	scan := found.scanConfig()
+	// Every push is read for programs and large files, wherever it goes.
+	scan.executables = true
 	// A push that leaves the self-hosted hosts is read for the outside
 	// words too, but for the repository's own name there, and for home
 	// paths, tailnet addresses and IBANs.
@@ -1524,8 +1526,11 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 	// the oldest commit to rewrite.
 	personal, oldestIdentity, identities, oldestToken, tokens := 0, "", 0, "", 0
 	oldestMessage, messages := "", 0
+	files := 0
 	for _, f := range findings {
 		switch f.Kind {
+		case findingExecutable, findingLargeFile:
+			files++
 		case findingMessageWord:
 			messages++
 			oldestMessage = f.Commit
@@ -1544,6 +1549,9 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 	}
 	if personal > 0 {
 		reasons = append(reasons, fmt.Sprintf("The commits being pushed hold personal data in %d place(s), listed above. Take it out of those commits (git commit --amend for the last one, git rebase for older ones) and push again. Whether an address (or a home path, a tailnet address, an IBAN) belongs in this repository is the owner's decision; its place is the allow list in the rules file.", personal))
+	}
+	if files > 0 {
+		reasons = append(reasons, fmt.Sprintf("The commits being pushed add %d executable program(s) or file(s) over 10 MiB, listed above: build output, which git keeps in the history for good. Take each out of those commits (git rm --cached PATH, then git commit --amend for the last one, git rebase for older ones), add it to .gitignore, and push again. Whether such a file belongs in this repository is the owner's decision; its place is its path in allow (the repository's rule, or the file's) in %s.", files, found.sourceText()))
 	}
 	if messages > 0 {
 		reasons = append(reasons, rulesMessageReason(repo.root, messages, oldestMessage, found.rulesPath))

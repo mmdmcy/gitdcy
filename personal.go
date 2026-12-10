@@ -76,6 +76,10 @@ func (k FindingKind) label() string {
 		return "a tailnet address or name"
 	case findingIBAN:
 		return "a bank account number (IBAN)"
+	case findingExecutable:
+		return "an executable program"
+	case findingLargeFile:
+		return "a file over 10 MiB"
 	}
 	return "a word from the personal list"
 }
@@ -117,6 +121,9 @@ type personalConfig struct {
 	// The addresses the rules file's rules allow in their own repositories:
 	// allowed in the rules file's own lines too, which list them.
 	rulesFileAllow []string
+	// Read for executables and files over executableLimit (executable.go):
+	// on what a push sends.
+	executables bool
 }
 
 // personalRulesFile is the rules file at rulesPath as a path inside the
@@ -451,6 +458,8 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 	// Binary files whose new content is read for the personal words, once
 	// every commit is parsed.
 	var binaries []binaryBlob
+	// Every file added or changed, read for executables and large files.
+	var added []addedFile
 	// Each commit is read as git gives it, never the whole output at once:
 	// the full history of a large repository is gigabytes of diff.
 	records := &personalRecords{}
@@ -531,7 +540,13 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 				if fields := strings.Fields(index); len(fields) > 0 {
 					_, blob, _ = strings.Cut(fields[0], "..")
 				}
+				if config.executables && blob != "" && !rulesIsZero(blob) {
+					added = append(added, addedFile{commit: len(commits), path: strings.Clone(header), id: strings.Clone(blob)})
+				}
 			} else if strings.HasPrefix(line, "Binary files ") && strings.HasSuffix(line, " differ") {
+				if n := len(added); n > 0 && added[n-1].commit == len(commits) && added[n-1].path == header && added[n-1].id == blob {
+					added[n-1].binary = true
+				}
 				// A deleted file's new blob is all zeros: nothing is added.
 				if blob != "" && !rulesIsZero(blob) && header != config.rulesFile && len(config.words) > 0 {
 					binaries = append(binaries, binaryBlob{commit: len(commits), path: strings.Clone(header), id: strings.Clone(blob)})
@@ -578,6 +593,19 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 			for _, index := range found[i] {
 				shown := personalMask(findingPersonalWord, rustLower(trim(config.words[index])), index)
 				c.findings = append(c.findings, Finding{Commit: c.short, Place: b.path, Kind: findingBinaryWord, Shown: shown})
+			}
+		}
+	}
+	if len(added) > 0 {
+		found, err := executableFindings(repo, added, config.allow)
+		if err != nil {
+			return nil, err
+		}
+		for i, f := range found {
+			if f.Kind != "" {
+				c := &commits[added[i].commit]
+				f.Commit = c.short
+				c.findings = append(c.findings, f)
 			}
 		}
 	}

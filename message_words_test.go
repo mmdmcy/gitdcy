@@ -87,10 +87,10 @@ func TestRulesCmdAPersonalWordInABinaryFileIsRefusedPlainOrUTF16(t *testing.T) {
 	s := newRulesSandbox(t)
 	work, _ := s.repo("app")
 	s.rules("personal = [\"Janedoe\"]\n")
-	head := []byte("MZ\x00\x01\x02\x00")
+	head := []byte("Microsoft C/C++ MSF 7.00\r\n\x1aDS\x00\x00\x00")
 
 	// Without the word: passes.
-	s.commit(work, "app.dll", string(append(head, []byte(`C:\Users\someone\build`)...)))
+	s.commit(work, "app.pdb", string(append(head, []byte(`C:\Users\someone\build`)...)))
 	if out := s.gitdcy(work, "rules", "check"); out.code != 0 {
 		t.Fatalf("a binary file without the word passes: %s", out.text())
 	}
@@ -99,11 +99,11 @@ func TestRulesCmdAPersonalWordInABinaryFileIsRefusedPlainOrUTF16(t *testing.T) {
 		"plain": append(append([]byte{}, head...), []byte(`C:\Users\JaneDoe\build\x.pdb`)...),
 		"utf16": append(append([]byte{}, head...), messageUTF16(`C:\Users\JANEDOE\AppData`)...),
 	} {
-		s.commit(work, "app.dll", string(content))
+		s.commit(work, "app.pdb", string(content))
 		short := s.ok(work, "rev-parse", "--short", "HEAD")
 		out := s.gitdcy(work, "rules", "check")
 		said := out.text()
-		if out.code != 1 || !strings.Contains(said, "commit "+short+" app.dll: a word from the personal list (in a binary file) (j… (word 1 of the personal list))") ||
+		if out.code != 1 || !strings.Contains(said, "commit "+short+" app.pdb: a word from the personal list (in a binary file) (j… (word 1 of the personal list))") ||
 			!strings.Contains(said, "personal data") {
 			t.Fatalf("%s: %s", name, said)
 		}
@@ -116,7 +116,7 @@ func TestRulesCmdAPersonalWordInABinaryFileIsRefusedPlainOrUTF16(t *testing.T) {
 	// A deleted binary file adds nothing.
 	s.ok(work, "push", "-q", "origin", "main")
 	s.ok(work, "branch", "-q", "--set-upstream-to=origin/main")
-	s.ok(work, "rm", "-q", "app.dll")
+	s.ok(work, "rm", "-q", "app.pdb")
 	s.ok(work, "commit", "-qm", "gone")
 	if out := s.gitdcy(work, "rules", "check"); out.code != 0 {
 		t.Fatalf("a deletion passes: %s", out.text())
