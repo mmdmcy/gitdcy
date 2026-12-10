@@ -612,6 +612,20 @@ func rulesScanMirrors(rulesPath, dir string, since, publishedAt, githubOwner *st
 		}
 		config := config
 		config.rulesFile = personalRulesFile(rulesPath, path)
+		// A mirror's own rule (by its first commit or remotes, as a
+		// checkout's) adds its allow to the file's, for that mirror alone.
+		if file != nil {
+			if local, err := rulesOpen(path); err == nil {
+				for _, rule := range file.Repos {
+					if len(rulesMatches(rule, local)) > 0 {
+						if len(rule.Allow) > 0 {
+							config.allow = append(append([]string{}, config.allow...), rule.Allow...)
+						}
+						break
+					}
+				}
+			}
+		}
 		outsideURL := name
 		if known {
 			shown := normalizeURL(url)

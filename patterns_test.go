@@ -265,3 +265,38 @@ func TestRulesCmdMirrorsAreReadWholeAndLeftAsTheyWere(t *testing.T) {
 		t.Errorf("--published-at names where a mirror with no URL is: %s", out.text())
 	}
 }
+
+func TestRulesCmdMirrorsTakeTheirOwnRulesAllow(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, _ := s.repo("app")
+	s.commit(work, "notes.txt", "cd /home/alice/app\n")
+	other, _ := s.repo("other")
+	s.commit(other, "notes.txt", "cd /home/alice/other\n")
+	// The sandbox's repositories share their first commit: the rule is
+	// found by its mirror's remote.
+	s.rules("[[repo]]\nname = \"app\"\nremotes = [\"https://github.com/example-org/app.git\"]\npush = \"anywhere\"\nallow = [\"alice\"]\n")
+	mirrors := filepath.Join(s.root, "mirrors")
+	rulesMkdir(t, mirrors)
+	for name, from := range map[string]string{"app": work, "other": other} {
+		bare := filepath.Join(mirrors, name+".git")
+		s.ok(s.root, "init", "-q", "--bare", bare)
+		s.ok(from, "push", "-q", bare, "main")
+		s.ok(bare, "config", "remote.origin.url", "https://github.com/example-org/"+name+".git")
+	}
+	out := s.gitdcy(s.root, "rules", "scan", "--mirrors", mirrors, "--format", "json")
+	if out.code != 0 {
+		t.Fatal(out.text())
+	}
+	v := rulesJSON(t, out)
+	found := map[string]int{}
+	for i := 0; i < rulesLen(rulesAt(v, "data", "checkouts")); i++ {
+		path := rulesAt(v, "data", "checkouts", i, "path").(string)
+		found[strings.TrimSuffix(filepath.Base(path), ".git")] = rulesLen(rulesAt(v, "data", "checkouts", i, "pushed_findings"))
+	}
+	if found["app"] != 0 {
+		t.Errorf("the rule's allow was not applied to its mirror: %v", found)
+	}
+	if found["other"] == 0 {
+		t.Errorf("a mirror without that rule lost its finding: %v", found)
+	}
+}
