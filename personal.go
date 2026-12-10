@@ -443,10 +443,14 @@ func personalHeader(record string) bool {
 
 // personalLog reads the commits `git log` selects with revs for personal
 // data, in git log's order; stdin is what git reads from standard input
-// (commit ids, with --stdin), "" for nothing.
+// (commit ids, with --stdin), "" for nothing. A merge commit's diff is
+// against its first parent, the branch it is pushed onto: a file the merge
+// itself adds is read, and what another parent brought is read again
+// (remerge would not, but it writes into the repository, which may be
+// read-only).
 func personalLog(repo string, revs []string, stdin string, config personalConfig, allowed map[string]bool) ([]personalCommit, error) {
 	args := []string{
-		"-c", "core.quotePath=false", "log", "-p", "-U0", "--no-color", "--no-renames", "--full-index",
+		"-c", "core.quotePath=false", "log", "-p", "--diff-merges=first-parent", "-U0", "--no-color", "--no-renames", "--full-index",
 		"--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
 		"--format=%x1e%H%x1f%h%x1f%an <%ae>%x1f%cn <%ce>%x1f%B%x1f",
 	}

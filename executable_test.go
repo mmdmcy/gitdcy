@@ -6,6 +6,7 @@ package main
 // its own HOME, and fake programs that are only their first bytes.
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,34 @@ func TestRulesCmdAnExecutableIsRefusedUnlessItsPathIsAllowed(t *testing.T) {
 				t.Fatalf("a folder without its slash, or a prefix of the name, is no allow: %s", out.text())
 			}
 		})
+	}
+}
+
+func TestRulesCmdAnExecutableAMergeAddsIsRefused(t *testing.T) {
+	program, err := os.ReadFile("/usr/bin/true")
+	if err != nil {
+		t.Skip(err)
+	}
+	s := newRulesSandbox(t)
+	work, first := s.repo("app")
+	s.rules(rulesRule(first, "\"anywhere\"", ""))
+	s.ok(work, "checkout", "-qb", "side")
+	side := s.commit(work, "side-tool", "\x7fELF\x02\x01\x01\x00")
+	s.ok(work, "checkout", "-q", "main")
+	s.commit(work, "notes.txt", "main's own change\n")
+	// The file is in neither parent: only the merge commit adds it.
+	s.ok(work, "merge", "-q", "--no-ff", "--no-commit", "side")
+	rulesWrite(t, work+"/tool", string(program))
+	s.ok(work, "add", "tool")
+	s.ok(work, "commit", "-qm", "merge side")
+	merge := s.ok(work, "rev-parse", "--short", "HEAD")
+	out := s.gitdcy(work, "rules", "check")
+	said := out.text()
+	if out.code != 1 || !strings.Contains(said, "commit "+merge+" tool: an executable program (ELF, ") {
+		t.Fatal(said)
+	}
+	if !strings.Contains(said, "commit "+side[:len(merge)]+" side-tool: ") {
+		t.Fatalf("the side commit's own program: %s", said)
 	}
 }
 
