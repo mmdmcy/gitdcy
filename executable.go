@@ -7,7 +7,9 @@ package main
 // pushed commit adds or changes when it is an executable (ELF, PE/MZ or
 // Mach-O, by its first bytes) or larger than executableLimit, unless the
 // rules allow its path: a value on `allow` (the file's or the repository
-// rule's) that is the path, or a folder of it ending in "/".
+// rule's) that is the path, or a folder of it ending in "/". Only a value
+// that looks like a path (it has a "/" or a ".") counts here; a bare name
+// such as "tv" is for the personal-data check alone.
 
 import (
 	"bytes"
@@ -62,10 +64,14 @@ type addedFile struct {
 }
 
 // executableAllowed reports whether allow lets path in: the path itself, or
-// a folder of it ending in "/".
+// a folder of it ending in "/". A value with neither a "/" nor a "." is a
+// name, not a path, and lets no file in.
 func executableAllowed(path string, allow []string) bool {
 	for _, a := range allow {
 		a = trim(a)
+		if !strings.ContainsAny(a, "/.") {
+			continue
+		}
 		if a == path || strings.HasSuffix(a, "/") && strings.HasPrefix(path, a) {
 			return true
 		}

@@ -6,6 +6,7 @@ package main
 // its own HOME, and fake programs that are only their first bytes.
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -34,14 +35,20 @@ func TestRulesCmdAnExecutableIsRefusedUnlessItsPathIsAllowed(t *testing.T) {
 				t.Fatalf("one finding, of its own kind: %v", v)
 			}
 
-			// The rule's allow takes the path, or a folder of it.
+			// A bare name is no path: allow = ["tool"] lets the file in no more
+			// than a name on the personal-data list does.
 			s.rules(rulesRule(first, "\"anywhere\"", "allow = [\"tool\"]\n"))
-			if out := s.gitdcy(work, "rules", "check"); out.code != 0 {
-				t.Fatalf("allow the path: %s", out.text())
+			if out := s.gitdcy(work, "rules", "check"); out.code != 1 {
+				t.Fatalf("a bare name is no allow for a file: %s", out.text())
 			}
+			// The rule's allow takes the path, or a folder of it.
 			s.ok(work, "reset", "-q", "--hard", "HEAD~1")
 			rulesMkdir(t, work+"/bin")
 			s.commit(work, "bin/tool", head)
+			s.rules(rulesRule(first, "\"anywhere\"", "allow = [\"bin/tool\"]\n"))
+			if out := s.gitdcy(work, "rules", "check"); out.code != 0 {
+				t.Fatalf("allow the path: %s", out.text())
+			}
 			s.rules(rulesRule(first, "\"anywhere\"", "allow = [\"bin/\"]\n"))
 			if out := s.gitdcy(work, "rules", "check"); out.code != 0 {
 				t.Fatalf("allow the folder: %s", out.text())
@@ -49,6 +56,43 @@ func TestRulesCmdAnExecutableIsRefusedUnlessItsPathIsAllowed(t *testing.T) {
 			s.rules(rulesRule(first, "\"anywhere\"", "allow = [\"bin\", \"bin/too\"]\n"))
 			if out := s.gitdcy(work, "rules", "check"); out.code != 1 {
 				t.Fatalf("a folder without its slash, or a prefix of the name, is no allow: %s", out.text())
+			}
+		})
+	}
+}
+
+// A bare allow name is for the personal-data check only: a program or large
+// file named like one passes nothing, while the same name still lets a home
+// folder through that check.
+func TestRulesCmdABareAllowNameDoesNotLetAFileInButStillLetsAHomeFolderThrough(t *testing.T) {
+	for _, file := range []string{"tv", "mac", "it", "alice", "jdoe"} {
+		t.Run(file, func(t *testing.T) {
+			s := newRulesSandbox(t)
+			work, first := s.repo("app")
+			s.rules(rulesRule(first, "\"anywhere\"", ""))
+			s.commit(work, file, "\x7fELF\x02\x01\x01\x00\x00rest of the program")
+			s.rules(rulesRule(first, "\"anywhere\"", "allow = [\""+file+"\"]\n"))
+			if out := s.gitdcy(work, "rules", "check"); out.code != 1 || !strings.Contains(out.text(), " "+file+": an executable program (ELF, ") {
+				t.Fatalf("a bare name %q lets the program at the top in: %s", file, out.text())
+			}
+			s.rules(rulesRule(first, "\"anywhere\"", "allow = [\"bin/"+file+"\"]\n"))
+			rulesMkdir(t, work+"/bin")
+			s.ok(work, "reset", "-q", "--hard", "HEAD~1")
+			s.commit(work, "bin/"+file, "\x7fELF\x02\x01\x01\x00\x00rest of the program")
+			if out := s.gitdcy(work, "rules", "check"); out.code != 0 {
+				t.Fatalf("the path bin/%s is allowed: %s", file, out.text())
+			}
+			// The same name still lets a home folder of that name through the
+			// personal-data check, and only there.
+			s.commit(work, "notes.txt", "cd /home/"+file+"/app\n")
+			input := fmt.Sprintf("refs/heads/main %s refs/heads/main %s\n", s.ok(work, "rev-parse", "HEAD"), rulesZero)
+			github := []string{"--stdin", "github", "https://github.com/example-org/app.git"}
+			if out := s.gitdcyStdin(work, input, append([]string{"rules", "check"}, github...)...); out.code != 1 {
+				t.Fatalf("a home folder is refused without its allow: %s", out.text())
+			}
+			s.rules(rulesRule(first, "\"anywhere\"", "allow = [\"bin/"+file+"\", \""+file+"\"]\n"))
+			if out := s.gitdcyStdin(work, input, append([]string{"rules", "check"}, github...)...); out.code != 0 {
+				t.Fatalf("a bare name allows its home folder: %s", out.text())
 			}
 		})
 	}
@@ -105,11 +149,11 @@ func TestRulesCmdALargeFileIsRefusedAndASmallBinaryOrADeletionPasses(t *testing.
 	s.ok(work, "reset", "-q", "--hard", "HEAD~1")
 
 	// Deleting a program adds nothing.
-	s.commit(work, "tool", "\x7fELF\x02")
-	s.rules(rulesRule(first, "\"anywhere\"", "allow = [\"tool\"]\n"))
+	s.commit(work, "tool.exe", "\x7fELF\x02")
+	s.rules(rulesRule(first, "\"anywhere\"", "allow = [\"tool.exe\"]\n"))
 	s.ok(work, "push", "-q", "origin", "main")
 	s.rules(rulesRule(first, "\"anywhere\"", ""))
-	s.ok(work, "rm", "-q", "tool")
+	s.ok(work, "rm", "-q", "tool.exe")
 	s.ok(work, "commit", "-qm", "gone")
 	if out := s.gitdcy(work, "rules", "check"); out.code != 0 {
 		t.Fatalf("a deletion passes: %s", out.text())

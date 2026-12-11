@@ -381,7 +381,7 @@ identities = ["Jane Doe <jane@example.com>", "Sam Roe <sam@example.com>"]
 # Values allowed in this repository alone, on top of the file's allow, of the
 # same kinds: a service account's address in a private audit, or a made-up
 # home folder in a test; also the path of a program or large file that
-# belongs here (a folder ends in "/").
+# belongs here (a folder ends in "/"; a bare name lets no file in).
 allow = ["billing@example.com", "testdata/fixtures/"]
 ```
 
@@ -484,8 +484,10 @@ or rebase the commit, and add the file to `.gitignore`. A deletion adds
 nothing. A file that belongs in the repository goes in `allow`, the
 repository rule's or the file's: its path exactly, as git shows it from the
 repository's top (`tools/helper.exe`), or a folder ending in `/`
-(`testdata/fixtures/`). What already reached a remote is not read for them
-(`rules scan`).
+(`testdata/fixtures/`). Only a value that looks like a path (it has a `/` or
+a `.`) lets a file in here: a bare name such as `tv` lets no program or large
+file in, and is for the personal-data check alone. What already reached a
+remote is not read for them (`rules scan`).
 
 ### Personal data by its shape
 
