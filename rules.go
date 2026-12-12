@@ -47,6 +47,12 @@ package main
 //	protected = ["main"]    # only through a pull request
 //	identities = ["Jane Doe <jane@example.com>", "Sam Roe <sam@example.com>"]
 //	note = "Customer data: it stays on our own forge."
+//
+//	[[repo]]
+//	name = "example-site"
+//	first_commit = "89abcdef0123456789abcdef0123456789abcdef"
+//	push = "selfhosted"
+//	serves_public = true    # private, but it deploys a public site: every push is read as a public one
 
 import (
 	"fmt"
@@ -190,15 +196,24 @@ type RepoRule struct {
 	// top of the rules file's allow: an address the owner allows here and
 	// nowhere else (a service account's address in a private audit).
 	Allow []string `json:"allow,omitempty"`
+	// The repository serves a public site (it deploys one) though the
+	// repository itself is private: every push and every remote is read as
+	// one to a host that is not self-hosted (the outside words and the
+	// shapes), and a private GitHub mirror of it is no exception.
+	ServesPublic bool `json:"serves_public,omitempty"`
 }
 
 func (*RepoRule) denyUnknownTOML() {}
+
+// servesPublic reports whether rule, when there is one, reads every remote
+// as public.
+func (r *RepoRule) servesPublic() bool { return r != nil && r.ServesPublic }
 
 func (r RepoRule) equal(o RepoRule) bool {
 	sameFirst := (r.FirstCommit == nil) == (o.FirstCommit == nil) && (r.FirstCommit == nil || *r.FirstCommit == *o.FirstCommit)
 	return r.Name == o.Name && sameFirst && rulesSameList(r.Remotes, o.Remotes) && r.Push.equal(o.Push) &&
 		rulesSameList(r.Protected, o.Protected) && r.Note == o.Note && rulesSameList(r.Identities, o.Identities) &&
-		rulesSameList(r.Allow, o.Allow)
+		rulesSameList(r.Allow, o.Allow) && r.ServesPublic == o.ServesPublic
 }
 
 // RulesFile is the owner's rules file.
@@ -1404,8 +1419,9 @@ func rulesCheck(rulesPath, repoPath string, request CheckRequest) (*CheckReport,
 	scan.executables = true
 	// A push that leaves the self-hosted hosts is read for the outside
 	// words too, but for the repository's own name there, and for home
-	// paths, tailnet addresses and IBANs.
-	if found.file != nil && url != nil && !remoteSelfhosted(*url, found.file.Selfhosted) {
+	// paths, tailnet addresses and IBANs; so is every push of a repository
+	// that serves a public site, wherever it goes.
+	if found.file != nil && url != nil && (found.rule.servesPublic() || !remoteSelfhosted(*url, found.file.Selfhosted)) {
 		scan.wholeWords = outsideWordsFor(found.file.Outside, *url)
 		scan.patterns = true
 	}

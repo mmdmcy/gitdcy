@@ -344,7 +344,7 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 				kept[root] = read
 			}
 			if file != nil {
-				outside, err := scanOutside(root, report.repo.remotes, file.Selfhosted, file.Outside, sinceText, config.rulesFile, allowed, against, cache.Checkouts, kept)
+				outside, err := scanOutside(root, report.repo.remotes, file.Selfhosted, file.Outside, report.Rule.servesPublic(), sinceText, config.rulesFile, allowed, against, cache.Checkouts, kept)
 				if err != nil {
 					found.Detail = "what reached a public remote could not be read: " + scanFirstLine(chainText(err))
 				} else {
@@ -453,19 +453,19 @@ func scanStaleText(f FetchRefused) string {
 }
 
 // scanOutside reads the commits on the checkout's remotes that are not on
-// a self-hosted host for the outside words and for the shapes in
-// patterns.go, from since on, each remote for the words outsideWordsFor
+// a self-hosted host (every remote, when its rule serves a public site) for
+// the outside words and for the shapes in patterns.go, from since on, each remote for the words outsideWordsFor
 // gives it (remotes given the same words are read together). Only those
 // findings are reported here: the pass over every remote finds the rest.
 // Each group's commits go through the cache as the pass over every remote
 // does (cache, under the checkout's top folder and the group's words); what
 // to keep is added to kept.
-func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []string, since, rulesFile string, allowed map[string]bool, against string, cache, kept map[string]*pushedRead) ([]Finding, error) {
+func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []string, public bool, since, rulesFile string, allowed map[string]bool, against string, cache, kept map[string]*pushedRead) ([]Finding, error) {
 	var keys []string
 	groups := map[string][]string{}
 	words := map[string][]string{}
 	for _, remote := range remotes {
-		if remote.pushURL == "" || remoteSelfhosted(remote.pushURL, selfhosted) {
+		if remote.pushURL == "" || !public && remoteSelfhosted(remote.pushURL, selfhosted) {
 			continue
 		}
 		w := outsideWordsFor(outside, remote.pushURL)
@@ -613,7 +613,9 @@ func rulesScanMirrors(rulesPath, dir string, since, publishedAt, githubOwner *st
 		config := config
 		config.rulesFile = personalRulesFile(rulesPath, path)
 		// A mirror's own rule (by its first commit or remotes, as a
-		// checkout's) adds its allow to the file's, for that mirror alone.
+		// checkout's) adds its allow to the file's, for that mirror alone;
+		// one that serves a public site is read as public, private or not.
+		public := false
 		if file != nil {
 			if local, err := rulesOpen(path); err == nil {
 				for _, rule := range file.Repos {
@@ -621,10 +623,14 @@ func rulesScanMirrors(rulesPath, dir string, since, publishedAt, githubOwner *st
 						if len(rule.Allow) > 0 {
 							config.allow = append(append([]string{}, config.allow...), rule.Allow...)
 						}
+						public = rule.ServesPublic
 						break
 					}
 				}
 			}
+		}
+		if public {
+			private = false
 		}
 		outsideURL := name
 		if known {
@@ -634,13 +640,16 @@ func rulesScanMirrors(rulesPath, dir string, since, publishedAt, githubOwner *st
 		} else {
 			found.Detail = "its config names no remote URL: read as published to a host that is not self-hosted (--published-at names where)"
 		}
-		if file != nil && !private && (!known || !remoteSelfhosted(url, selfhosted)) {
+		if file != nil && (public || !private && (!known || !remoteSelfhosted(url, selfhosted))) {
 			config.wholeWords = outsideWordsFor(outside, outsideURL)
 			config.patterns = true
 		}
 		var notes []string
 		if private {
 			notes = append(notes, "private on GitHub: read as on a self-hosted host")
+		}
+		if public {
+			notes = append(notes, "serves a public site: read as public")
 		}
 		if filters != nil {
 			notes = append(notes, "a fork on GitHub: only the owner's own commits are read")

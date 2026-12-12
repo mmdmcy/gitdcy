@@ -207,6 +207,9 @@ func rulesPrintReport(r *RulesReport) {
 		if len(r.Rule.Protected) > 0 {
 			fmt.Printf("  only through a pull request: %s\n", strings.Join(r.Rule.Protected, ", "))
 		}
+		if r.Rule.ServesPublic {
+			fmt.Println("  serves a public site: every push is read as one to a public host")
+		}
 		if note := trim(r.Rule.Note); note != "" {
 			fmt.Printf("  note: %s\n", note)
 		}

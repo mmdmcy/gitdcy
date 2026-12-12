@@ -1073,6 +1073,68 @@ func TestRulesCmdAScanFindsAnOutsideWordOnlyOnAPublicRemote(t *testing.T) {
 	}
 }
 
+func TestRulesCmdARepositoryThatServesAPublicSiteIsReadAsPublicEverywhere(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, first := s.repo("example-site")
+	rule := func(extra string) {
+		s.rules(fmt.Sprintf("selfhosted = [\"forge.example.com\"]\noutside = [\"laptop-jane\"]\n\n[[repo]]\nname = \"example-site\"\nfirst_commit = %q\n%s", first, extra))
+	}
+	s.commit(work, "notes.txt", "backed up from laptop-jane tonight\n")
+	head := s.ok(work, "rev-parse", "HEAD")
+	input := fmt.Sprintf("refs/heads/main %s refs/heads/main %s\n", head, rulesZero)
+	forge := "ssh://git@forge.example.com:2222/team/example-site.git"
+	public := "https://github.com/example-org/example-site.git"
+
+	// Without the setting, as before: the self-hosted forge may get the
+	// word, a public forge may not.
+	rule("")
+	if out := s.gitdcyStdin(work, input, "rules", "check", "--stdin", "forge", forge); out.code != 0 {
+		t.Fatalf("a private repository's push to its own forge carries an outside word: %s", out.text())
+	}
+	if out := s.gitdcyStdin(work, input, "rules", "check", "--stdin", "github", public); out.code != 1 {
+		t.Fatalf("a public forge is refused the word: %s", out.text())
+	}
+	if out := s.gitdcy(work, "rules"); strings.Contains(out.stdout, "serves a public site") {
+		t.Errorf("only a rule with the setting says so: %s", out.stdout)
+	}
+	s.ok(work, "push", "-q", "origin", "main")
+	if v := rulesJSON(t, s.gitdcy(s.root, "rules", "scan", "--format", "json", work)); rulesLen(rulesAt(v, "data", "checkouts", 0, "pushed_findings")) != 0 {
+		t.Fatalf("a self-hosted remote may hold an outside word: %v", v)
+	}
+
+	// With it, every push is read as a public one, the forge's too.
+	rule("serves_public = true\n")
+	out := s.gitdcyStdin(work, input, "rules", "check", "--stdin", "--format", "json", "forge", forge)
+	if out.code != 1 {
+		t.Fatalf("a repository that serves a public site sends no outside word anywhere: %s", out.text())
+	}
+	v := rulesJSON(t, out)
+	if rulesAt(v, "data", "findings", 0, "kind") != "personal-word" || rulesAt(v, "data", "findings", 0, "place") != "notes.txt:1" {
+		t.Fatal(out.text())
+	}
+	if strings.Contains(strings.ToLower(out.text()), "laptop-jane") {
+		t.Errorf("the word is not printed whole: %s", out.text())
+	}
+	if out := s.gitdcyStdin(work, input, "rules", "check", "--stdin", "github", public); out.code != 1 {
+		t.Errorf("a public forge is still refused the word: %s", out.text())
+	}
+	if out := s.gitdcy(work, "rules"); !strings.Contains(out.stdout, "serves a public site") {
+		t.Errorf("the rule says it serves a public site: %s", out.stdout)
+	}
+	// And what already reached the self-hosted remote is read as public.
+	v = rulesJSON(t, s.gitdcy(s.root, "rules", "scan", "--format", "json", work))
+	findings := rulesAt(v, "data", "checkouts", 0, "pushed_findings")
+	if rulesLen(findings) != 1 || rulesAt(findings, 0, "kind") != "personal-word" {
+		t.Fatalf("the scan reads its self-hosted remote as public: %v", v)
+	}
+
+	// The setting is a boolean, and an unknown key is still refused.
+	rule("serves_public = \"yes\"\n")
+	if out := s.gitdcyStdin(work, input, "rules", "check", "--stdin", "forge", forge); out.code == 0 {
+		t.Errorf("serves_public takes true or false: %s", out.text())
+	}
+}
+
 func TestRulesCmdTheRepositorysOwnNameMayLeaveForItsOwnRemoteOnly(t *testing.T) {
 	s := newRulesSandbox(t)
 	work, _ := s.repo("widget")

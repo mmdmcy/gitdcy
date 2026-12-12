@@ -12,7 +12,12 @@ commit, with remote URLs as a hint. Each rule says:
   `github.com/example-org` does not match `github.com/example-org-other`);
 - protected branches, which take no direct push and are reached only through a
   pull request (deleting one on the remote is refused too);
-- a note with the owner's reason, shown with a refusal.
+- a note with the owner's reason, shown with a refusal;
+- `serves_public = true` for a repository that is private but deploys a public
+  site: every push of it, to a self-hosted host too, is read as one to a public
+  host (the `outside` words and the shapes below), and so is everything on its
+  remotes in `rules scan`, a private GitHub mirror of it included. The personal
+  words, addresses and tokens are read on every push anyway.
 
 ```toml
 # Hosts that count as self-hosted (names or addresses).
@@ -62,6 +67,13 @@ identities = ["Jane Doe <jane@example.com>", "Sam Roe <sam@example.com>"]
 # home folder in a test; also the path of a program or large file that
 # belongs here (a folder ends in "/"; a bare name lets no file in).
 allow = ["billing@example.com", "testdata/fixtures/"]
+
+[[repo]]
+name = "example-site"
+first_commit = "89abcdef0123456789abcdef0123456789abcdef"
+push = "selfhosted"
+# Private, but what it deploys is served to everyone: read as public.
+serves_public = true
 ```
 
 `git rev-list --max-parents=0 HEAD` shows a repository's first commit. A rule
@@ -102,8 +114,9 @@ with the refs on standard input). It refuses a push to a remote or branch the
 rule does not allow, and reads the commits being pushed (added lines, message,
 author and committer) for private mail addresses (gmail, outlook, icloud, ...)
 that are not the repository's own git identity, and for the owner's personal
-words; a push to a remote that is not on a self-hosted host is read for the
-`outside` words as well, and for personal data by its shape (below). A binary file (one git shows as "Binary files ... differ") that a pushed
+words; a push to a remote that is not on a self-hosted host, and every push of a
+repository whose rule has `serves_public = true`, is read for the `outside`
+words as well, and for personal data by its shape (below). A binary file (one git shows as "Binary files ... differ") that a pushed
 commit adds or changes has its whole new content read for the personal words
 too, as UTF-8 and as UTF-16LE (a Windows home folder path in a `.pyc`, `.pdb`
 or `.dll`), ASCII letters in any case; a finding is `PATH: a word from the
@@ -235,8 +248,9 @@ repository with a public remote), whether git runs the push check there
 (`hook`), and personal data in what already reached a remote since `--since`
 (`pushed_commits`, `pushed_findings`; the last 7 days by default, a bare date
 from the start of that day, `--since all` for all of it; the commits on a
-remote that is not on a self-hosted host are read for the `outside` words and
-the shapes too, each remote but for the repository's own name on it). Words
+remote that is not on a self-hosted host, or on any remote of a repository
+that serves a public site, are read for the `outside` words and the shapes too,
+each remote but for the repository's own name on it). Words
 added to the rules file later are only found in older history by a scan that
 reaches it: run `--since all` after adding one. The text lists only checkouts with something to
 say. A missing checkout is a warning; the exit code is 0 unless the command
@@ -280,7 +294,9 @@ repository by name in any case:
 
 - a private (or internal) repository is read as one on a self-hosted host:
   for private mail addresses, the personal words and tokens, not for the
-  `outside` words or the shapes;
+  `outside` words or the shapes; unless its rule (matched by its first commit)
+  has `serves_public = true`: then it is read as public, and its `detail` says
+  so;
 - of a fork, only the commits one of the owner's identities authored are
   read (git's own `--author`; a commit the owner only rebased or
   cherry-picked is upstream's work): the global git identities, the rules file's `identities` (its own

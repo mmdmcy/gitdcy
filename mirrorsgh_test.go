@@ -252,6 +252,25 @@ func TestRulesCmdMirrorsOfAForkReadTheOwnersCommitsAndAPrivateOneAsSelfHosted(t 
 	}
 }
 
+func TestRulesCmdMirrorsAPrivateOneThatServesAPublicSiteIsReadAsPublic(t *testing.T) {
+	f := newMirrorsFixture(t)
+	f.gh("#!/bin/sh\ncat <<'EOF'\n" + mirrorsGHList + "\nEOF\n")
+	first := f.s.ok(f.work, "rev-list", "--max-parents=0", "HEAD")
+	f.s.rules(fmt.Sprintf("selfhosted = [\"forge.example.com\"]\n\n[[repo]]\nname = \"example-site\"\nfirst_commit = %q\nserves_public = true\n", first))
+	got := mirrorsByName(f.scan())
+	all := "home-path@own.txt:1,home-path@picked.txt:1,home-path@upstream.txt:1,tailnet-address@upstream.txt:1"
+	private := got["private"]
+	if mirrorsKinds(private) != all || rulesAt(private, "visibility") != "private" {
+		t.Errorf("private on GitHub, but it serves a public site: %s %v", mirrorsKinds(private), private)
+	}
+	if detail, _ := rulesAt(private, "detail").(string); !strings.Contains(detail, "serves a public site") || strings.Contains(detail, "self-hosted") {
+		t.Errorf("its detail says why: %q", detail)
+	}
+	if mirrorsKinds(got["public"]) != all {
+		t.Errorf("a public one is read as before: %s", mirrorsKinds(got["public"]))
+	}
+}
+
 func TestRulesCmdMirrorsWithoutGhOrTailscaleAreReadAsBefore(t *testing.T) {
 	f := newMirrorsFixture(t)
 	f.gh("#!/bin/sh\necho 'You are not logged into any GitHub hosts. To log in, run: gh auth login' >&2\nexit 4\n")
