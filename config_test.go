@@ -125,13 +125,17 @@ func TestTheExamplesAreSettingsGitDCYReads(t *testing.T) {
 	}
 	uncommented := strings.Join(out, "\n")
 	blocks := []string{uncommented}
-	for i, block := range strings.Split(readFile(t, "README.md"), "```toml\n") {
-		if i == 0 {
-			continue
-		}
-		block, _, _ = strings.Cut(block, "```")
-		if !strings.Contains(block, "[[repo]]") && !strings.Contains(block, "[hygiene]") {
-			blocks = append(blocks, block)
+	pages, err := filepath.Glob("docs/*.md")
+	must(t, err)
+	for _, page := range append([]string{"README.md"}, pages...) {
+		for i, block := range strings.Split(readFile(t, page), "```toml\n") {
+			if i == 0 {
+				continue
+			}
+			block, _, _ = strings.Cut(block, "```")
+			if !strings.Contains(block, "[[repo]]") && !strings.Contains(block, "[hygiene]") {
+				blocks = append(blocks, block)
+			}
 		}
 	}
 	for _, text := range blocks {
