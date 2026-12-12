@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -255,8 +256,84 @@ func hygBaseBranch(dir string) (string, bool) {
 	return "", false
 }
 
+// hygPatchLimit bounds the patches hygInBase reads; past it the branch
+// counts as not merged.
+const hygPatchLimit = 32 * 1024 * 1024
+
+// hygInBase reports whether the changes of tip are on base: what tip
+// changed since its merge base with base is, as one patch, one of base's
+// commits since then (a branch merged with git merge --squash), or each of
+// tip's commits is (merged one commit at a time). Patches are compared as
+// git patch-id compares them, from diffs without context lines and limited
+// to the files tip changed, so later changes on base around those lines,
+// or to them, leave it merged; a branch with one change base lacks is not.
+// Any git failure counts as not merged.
+func hygInBase(dir, tip, base string) bool {
+	run := func(stdin []byte, args ...string) ([]byte, bool) {
+		cmd := readingGitCommand(dir, args...)
+		setEnv(cmd, "GIT_LITERAL_PATHSPECS", "1")
+		if stdin != nil {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
+		out, err := runBounded(cmd, hygPatchLimit, hygGitTimeout)
+		if err != nil || !out.success() {
+			return nil, false
+		}
+		return out.Stdout, true
+	}
+	out, ok := run(nil, "merge-base", tip, base)
+	fork := strings.TrimSpace(string(out))
+	if !ok || fork == "" {
+		return false
+	}
+	files, ok := run(nil, "diff", "--no-renames", "--name-only", "-z", fork, tip)
+	if !ok || len(files) == 0 {
+		return false
+	}
+	diff := []string{"--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--binary", "-U0"}
+	// ids are the patch ids of a diff or a log -p, one per commit.
+	ids := func(args ...string) ([]string, bool) {
+		patch, ok := run(nil, slices.Concat(args[:1], diff, args[1:])...)
+		if !ok {
+			return nil, false
+		}
+		out, ok := run(patch, "patch-id", "--stable")
+		var list []string
+		for _, line := range strings.Split(string(out), "\n") {
+			if id, _, _ := strings.Cut(line, " "); id != "" {
+				list = append(list, id)
+			}
+		}
+		return list, ok
+	}
+	whole, ok := ids("diff", fork, tip)
+	if !ok || len(whole) == 0 {
+		return false
+	}
+	paths := strings.Split(strings.TrimRight(string(files), "\x00"), "\x00")
+	ofBase, ok := ids(append([]string{"log", "-p", "--no-merges", "--format=commit %H", fork + ".." + base, "--"}, paths...)...)
+	if !ok {
+		return false
+	}
+	if slices.Contains(ofBase, whole[0]) {
+		return true
+	}
+	each, ok := ids("log", "-p", "--no-merges", "--format=commit %H", fork+".."+tip)
+	if !ok || len(each) == 0 {
+		return false
+	}
+	for _, id := range each {
+		if !slices.Contains(ofBase, id) {
+			return false
+		}
+	}
+	return true
+}
+
 // hygUnmerged is the local branches with commits base lacks, whose oldest
-// such commit is days or more old.
+// such commit is days or more old; a branch whose changes are on base
+// anyway (merged with git merge --squash, or one commit at a time) is not
+// one.
 func hygUnmerged(dir, base string, days uint64, at int64) []Branch {
 	short := base
 	if _, name, ok := rsplitOnce(base, "/"); ok {
@@ -290,7 +367,7 @@ func hygUnmerged(dir, base string, days uint64, at int64) []Branch {
 			oldest = min(oldest, t)
 		}
 		age := uint64(max(at-oldest, 0) / hygDay)
-		if age >= days {
+		if age >= days && !hygInBase(dir, "refs/heads/"+branch, base) {
 			found = append(found, Branch{Branch: branch, Base: base, Commits: uint64(len(times)), Days: age})
 		}
 	}

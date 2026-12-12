@@ -304,6 +304,9 @@ remind of work left lying around, each reminder with what clears it:
 - a branch not merged into the default branch (`origin/HEAD`, else
   `origin/main` or `origin/master`, else a local `main` or `master`) for
   `branch_days` or more, counted from its oldest commit the default branch lacks;
+  a branch whose changes are on the default branch anyway, as one commit (a
+  `git merge --squash`) or commit by commit (compared with `git patch-id`), is
+  merged;
 - an open pull request on GitHub, read with `gh search prs` when `gh` is
   installed and signed in (one search per owner for a scan); otherwise their
   state is `unknown` and the reminder says why.
