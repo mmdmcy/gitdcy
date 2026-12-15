@@ -181,6 +181,17 @@ a `.`) lets a file in here: a bare name such as `tv` lets no program or large
 file in, and is for the personal-data check alone. What already reached a
 remote is not read for them (`rules scan`).
 
+## Reviewing an old home path
+
+For a confirmed fictional path in a checkout, `rules scan --format json`
+gives its `review_id` under `pushed_findings`. The user’s GitDCY config
+folder can hold `history-reviews.json`, an object mapping each reviewed ID
+to a nonempty reason. Review every path on that line first.
+
+The scan lists these matches under `reviewed_findings`. A changed commit,
+location or remote requires another review. Invalid JSON leaves all findings
+active. Push checks and mirror scans never use these reviews.
+
 ## Personal data by its shape
 
 What goes to a host that is not self-hosted (a push, and in `rules scan` what

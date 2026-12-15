@@ -300,3 +300,52 @@ func TestRulesCmdMirrorsTakeTheirOwnRulesAllow(t *testing.T) {
 		t.Errorf("a mirror without that rule lost its finding: %v", found)
 	}
 }
+
+func TestReviewOnlyTheHistoricalHomePath(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, _ := s.repo("app")
+	s.rules("selfhosted = [\"forge.example.com\"]\n")
+	s.ok(work, "remote", "add", "github", "https://github.com/example-org/app.git")
+	sample := "/home/" + "jdoe" + "/test\n"
+	s.commit(work, "fixture", sample)
+	publish := func() { s.ok(work, "update-ref", "-m", "update by push", "refs/remotes/github/main", "HEAD") }
+	publish()
+	scan := func() any {
+		out := s.gitdcy(s.root, "rules", "scan", "--format", "json", work)
+		if out.code != 0 {
+			t.Fatal(out.text())
+		}
+		return rulesAt(rulesJSON(t, out), "data", "checkouts", 0)
+	}
+	first := scan()
+	id, ok := rulesAt(first, "pushed_findings", 0, "review_id").(string)
+	if !ok || len(id) != 64 {
+		t.Fatal(first)
+	}
+	file := filepath.Join(s.root, "home/.config/gitdcy/history-reviews.json")
+	rulesWrite(t, file, fmt.Sprintf(`{"%s":"synthetic fixture"}`, id))
+	got := scan()
+	if rulesLen(rulesAt(got, "pushed_findings")) != 0 || rulesLen(rulesAt(got, "reviewed_findings")) != 1 {
+		t.Fatal(got)
+	}
+	// A review cannot authorize a push to a new destination.
+	input := fmt.Sprintf("refs/heads/main %s refs/heads/main %s\n", s.ok(work, "rev-parse", "HEAD"), rulesZero)
+	out := s.gitdcyStdin(work, input, "rules", "check", "--stdin", "--format", "json", "another", "https://github.com/example-org/another.git")
+	if out.code != 1 || rulesLen(rulesAt(rulesJSON(t, out), "data", "findings")) != 1 {
+		t.Fatal(out.text())
+	}
+	s.commit(work, "fixture", sample+"next\n"+sample)
+	publish()
+	if got := scan(); rulesLen(rulesAt(got, "pushed_findings")) != 1 {
+		t.Fatal(got)
+	}
+	s.ok(work, "remote", "set-url", "github", "https://github.com/example-org/another.git")
+	if got := scan(); rulesLen(rulesAt(got, "pushed_findings")) != 2 {
+		t.Fatal(got)
+	}
+	s.ok(work, "remote", "set-url", "github", "https://github.com/example-org/app.git")
+	rulesWrite(t, file, "invalid")
+	if got := scan(); rulesLen(rulesAt(got, "pushed_findings")) != 2 {
+		t.Fatal(got)
+	}
+}

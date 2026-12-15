@@ -352,7 +352,7 @@ func rulesDishes(c CheckoutScan) []Reminder {
 // rulesNotable reports whether a checkout has anything to say.
 func rulesNotable(c CheckoutScan) bool {
 	return c.State != "ok" || c.Rule != nil || len(c.Conflicts) > 0 || len(c.Forbidden) > 0 ||
-		len(c.PushedFindings) > 0 || len(rulesDishes(c)) > 0
+		len(c.PushedFindings) > 0 || len(c.Reviewed) > 0 || len(rulesDishes(c)) > 0
 }
 
 // rulesPrintScan prints the checkouts with something to say, then a count
@@ -424,6 +424,9 @@ func rulesPrintScan(r *ScanReport) {
 				where = *c.Hook.HooksPath
 			}
 			fmt.Printf("    ! git runs hooks from %s and the pre-push there does not run the check\n", where)
+		}
+		for _, f := range c.Reviewed {
+			fmt.Printf("    reviewed home path: %s %s\n", f.Commit, f.Place)
 		}
 		for _, f := range c.PushedFindings {
 			fmt.Printf("    ! pushed commit %s %s: %s (%s)\n", f.Commit, f.Place, f.Kind.label(), f.Shown)

@@ -86,6 +86,7 @@ func (k FindingKind) label() string {
 
 // Finding is personal data in a commit.
 type Finding struct {
+	ReviewID string `json:"review_id,omitempty"`
 	// Abbreviated commit hash.
 	Commit string `json:"commit"`
 	// `file:line`, `message`, `author` or `committer`.
@@ -98,7 +99,8 @@ type Finding struct {
 // personalConfig is the owner's own words and the addresses that belong in
 // commits.
 type personalConfig struct {
-	words []string
+	reviewScope string // Only the retrospective checkout scan sets this.
+	words       []string
 	// Words found only as a whole word (letters and digits on neither
 	// side), so a short one does not match inside another: the outside
 	// words on a push that leaves the self-hosted hosts. Not read in binary

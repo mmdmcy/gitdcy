@@ -230,6 +230,12 @@ func pushedScan(root string, refs []string, filters [][]string, since string, co
 		for _, f := range c.findings {
 			// Named as git abbreviates the commit now.
 			f.Commit = c.short
+			// Bind the review to the full object, even if its printed prefix changes.
+			if config.reviewScope != "" && f.Kind == findingHomePath {
+				key, _ := json.Marshal([]string{config.reviewScope, c.id, f.Place, string(f.Kind), f.Shown})
+				digest := sha256.Sum256(key)
+				f.ReviewID = hex.EncodeToString(digest[:])
+			}
 			findings = append(findings, f)
 		}
 	}

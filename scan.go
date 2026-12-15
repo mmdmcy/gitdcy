@@ -10,6 +10,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -54,6 +55,7 @@ type CheckoutScan struct {
 	// Commits that reached a remote since `since`, read for personal data.
 	PushedCommits  int       `json:"pushed_commits"`
 	PushedFindings []Finding `json:"pushed_findings"`
+	Reviewed       []Finding `json:"reviewed_findings,omitempty"`
 	// Why its commits on a remote were not read: nothing was ever pushed
 	// from this checkout, so they are someone else's, fetched (a clone of
 	// another person's project); null when they were read.
@@ -284,6 +286,7 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 	cachePath := pushedPath()
 	cache := pushedLoad(cachePath)
 	base := pushedBase(rulesPath)
+	reviews := historyReviews()
 	type done struct {
 		found CheckoutScan
 		// What to keep of its pushed commits, by cache key; nil when they
@@ -348,7 +351,13 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 				if err != nil {
 					found.Detail = "what reached a public remote could not be read: " + scanFirstLine(chainText(err))
 				} else {
-					found.PushedFindings = append(found.PushedFindings, outside...)
+					for _, f := range outside {
+						if f.Kind == findingHomePath && f.ReviewID != "" && strings.TrimSpace(reviews[f.ReviewID]) != "" {
+							found.Reviewed = append(found.Reviewed, f)
+						} else {
+							found.PushedFindings = append(found.PushedFindings, f)
+						}
+					}
 				}
 			}
 		}
@@ -481,7 +490,11 @@ func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []strin
 	for _, key := range keys {
 		sum := sha256.Sum256([]byte(key))
 		at := root + "\x00outside\x00" + hex.EncodeToString(sum[:8])
-		config := personalConfig{wholeWords: words[key], patterns: true, rulesFile: rulesFile}
+		var scope []string
+		for _, r := range remotes {
+			scope = append(scope, r.name, r.pushURL)
+		}
+		config := personalConfig{wholeWords: words[key], patterns: true, rulesFile: rulesFile, reviewScope: strings.Join(scope, "\x00")}
 		_, found, read, err := pushedScan(root, groups[key], nil, since, config, allowed, against, cache[at])
 		if err != nil {
 			return nil, err
@@ -730,4 +743,19 @@ func scanMirrorURL(path string) (string, bool) {
 		}
 	}
 	return first, first != ""
+}
+
+// Only the user's config folder can supply reviews. Unreadable or invalid
+// records leave every finding active. Neither push checks nor mirrors use them.
+func historyReviews() map[string]string {
+	dir, err := configDir()
+	if err != nil {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "history-reviews.json"))
+	var reviews map[string]string
+	if err != nil || json.Unmarshal(raw, &reviews) != nil {
+		return nil
+	}
+	return reviews
 }
