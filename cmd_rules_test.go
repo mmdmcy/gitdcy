@@ -1247,3 +1247,195 @@ func TestRulesCmdTheRulesFileMayHoldTheAddressesItsRulesAllow(t *testing.T) {
 		t.Fatalf("elsewhere in the rules repository the address is still refused: %s", out.text())
 	}
 }
+
+func TestRulesCmdAScanOnAForkCheckoutReadsOnlyTheOwnersCommits(t *testing.T) {
+	s := newRulesSandbox(t)
+	s.rules("selfhosted = [\"forge.example.com\"]\noutside = [\"laptop-jane\"]\nmessage_words = [\"co-authored-by: example bot\"]\n")
+
+	// Set up an upstream bare repo with a third-party contributor's commits
+	// holding a consumer address, a message word, an outside word and a home path.
+	upstreamBare := filepath.Join(s.root, "upstream.git")
+	forkBare := filepath.Join(s.root, "fork.git")
+	s.ok(s.root, "init", "-q", "--bare", upstreamBare)
+	s.ok(s.root, "init", "-q", "--bare", forkBare)
+
+	upstreamWork := filepath.Join(s.root, "upstream-work")
+	s.ok(s.root, "init", "-q", upstreamWork)
+	bob := []string{
+		"GIT_AUTHOR_NAME", "Bob Roe", "GIT_AUTHOR_EMAIL", personalAt("bob", "gmail.com"),
+		"GIT_COMMITTER_NAME", "Bob Roe", "GIT_COMMITTER_EMAIL", personalAt("bob", "gmail.com"),
+	}
+	rulesWrite(t, filepath.Join(upstreamWork, "README"), "upstream project\n")
+	s.ok(upstreamWork, "add", "README")
+	if out := s.gitEnv(upstreamWork, bob, "commit", "-qm", "upstream init\n\n"+messageTrailer); out.code != 0 {
+		t.Fatal(out.text())
+	}
+	rulesWrite(t, filepath.Join(upstreamWork, "UPSTREAM"), "from /home/bob/src on laptop-jane\n")
+	s.ok(upstreamWork, "add", "UPSTREAM")
+	if out := s.gitEnv(upstreamWork, bob, "commit", "-qm", "upstream change\n\n"+messageTrailer); out.code != 0 {
+		t.Fatal(out.text())
+	}
+	s.ok(upstreamWork, "remote", "add", "origin", upstreamBare)
+	s.ok(upstreamWork, "push", "-q", "origin", "main")
+
+	// Clone as a fork checkout: origin is the owner's fork on GitHub,
+	// upstream is the third-party repository (fetched, never pushed).
+	work := filepath.Join(s.root, "fork-checkout")
+	s.ok(s.root, "clone", "-q", upstreamBare, work)
+	s.ok(work, "remote", "rename", "origin", "upstream")
+	s.ok(work, "remote", "set-url", "upstream", "https://github.com/upstream-org/project.git")
+	s.ok(work, "remote", "add", "origin", "https://github.com/alice/project.git")
+	pushOrigin := func() {
+		t.Helper()
+		s.ok(work, "remote", "set-url", "origin", forkBare)
+		s.ok(work, "push", "-q", "origin", "main")
+		s.ok(work, "remote", "set-url", "origin", "https://github.com/alice/project.git")
+	}
+
+	// A commit authored by Bob and only committed (cherry-picked/rebased) by
+	// the owner is still upstream's work.
+	picked := []string{
+		"GIT_AUTHOR_NAME", "Bob Roe", "GIT_AUTHOR_EMAIL", personalAt("bob", "gmail.com"),
+		"GIT_COMMITTER_NAME", "Test", "GIT_COMMITTER_EMAIL", "test@example.com",
+	}
+	rulesWrite(t, filepath.Join(work, "PICKED"), "rebased /home/bob/picked\n")
+	s.ok(work, "add", "PICKED")
+	if out := s.gitEnv(work, picked, "commit", "-qm", "rebased upstream\n\n"+messageTrailer); out.code != 0 {
+		t.Fatal(out.text())
+	}
+
+	// Push a clean commit authored by the owner to origin.
+	s.commit(work, "FIX", "a clean pull request fix\n")
+	pushOrigin()
+
+	scan := func() any {
+		t.Helper()
+		out := s.gitdcy(s.root, "rules", "scan", "--format", "json", work)
+		if out.code != 0 {
+			t.Fatal(out.text())
+		}
+		return rulesAt(rulesJSON(t, out), "data", "checkouts", 0)
+	}
+
+	entry := scan()
+	if rulesAt(entry, "fork") != true || rulesAt(entry, "pushed_off") != nil {
+		t.Fatalf("fork checkout not detected as fork: %v", entry)
+	}
+	if rulesAt(entry, "pushed_commits") != float64(1) || rulesLen(rulesAt(entry, "pushed_findings")) != 0 {
+		t.Fatalf("upstream commits triggered findings on fork checkout: %v", entry)
+	}
+
+	// Owner's own commit with personal data, a message word, an outside word
+	// and a home path MUST still be caught on the fork (both via global
+	// user.email and via the fork's GitHub owner no-reply address).
+	rulesWrite(t, filepath.Join(work, "OWN"), "mail "+personalAt("leak", "gmail.com")+" from /home/alice/own on laptop-jane\n")
+	s.ok(work, "add", "OWN")
+	s.ok(work, "commit", "-qm", "owner change\n\n"+messageTrailer)
+	aliceNoReply := []string{
+		"GIT_AUTHOR_NAME", "Alice", "GIT_AUTHOR_EMAIL", "123456+Alice@users.noreply.github.com",
+		"GIT_COMMITTER_NAME", "Alice", "GIT_COMMITTER_EMAIL", "123456+Alice@users.noreply.github.com",
+	}
+	rulesWrite(t, filepath.Join(work, "NOREPLY"), "clean file\n")
+	s.ok(work, "add", "NOREPLY")
+	if out := s.gitEnv(work, aliceNoReply, "commit", "-qm", "noreply commit\n\n"+messageTrailer); out.code != 0 {
+		t.Fatal(out.text())
+	}
+	pushOrigin()
+
+	entry = scan()
+	if rulesAt(entry, "pushed_commits") != float64(3) {
+		t.Fatalf("expected 3 owner commits on fork, got: %v", entry)
+	}
+	gotPlaces := map[string]bool{}
+	for i := 0; i < rulesLen(rulesAt(entry, "pushed_findings")); i++ {
+		f := rulesAt(entry, "pushed_findings", i)
+		kind, _ := rulesAt(f, "kind").(string)
+		place, _ := rulesAt(f, "place").(string)
+		gotPlaces[kind+"@"+place] = true
+		if strings.HasPrefix(place, "UPSTREAM") || strings.HasPrefix(place, "PICKED") || place == "author" {
+			t.Errorf("upstream finding leaked into fork scan: %v", f)
+		}
+	}
+	for _, want := range []string{
+		"consumer-address@OWN:1",
+		"message-word@message",
+		"personal-word@OWN:1",
+		"home-path@OWN:1",
+	} {
+		if !gotPlaces[want] {
+			t.Errorf("missing owner finding %s; got %v", want, gotPlaces)
+		}
+	}
+	// Both owner commits' message-word findings must be reported.
+	msgWords := 0
+	for i := 0; i < rulesLen(rulesAt(entry, "pushed_findings")); i++ {
+		if rulesAt(entry, "pushed_findings", i, "kind") == "message-word" {
+			msgWords++
+		}
+	}
+	if msgWords != 2 {
+		t.Errorf("expected 2 owner message-word findings (global + github noreply), got %d: %v", msgWords, rulesAt(entry, "pushed_findings"))
+	}
+
+	// Adding a [[repo]] rule for the checkout disables fork filtering and
+	// invalidates the cache so every commit (including Bob's) is read again.
+	first := s.ok(work, "rev-list", "--max-parents=0", "HEAD")
+	s.rules(fmt.Sprintf("selfhosted = [\"forge.example.com\"]\noutside = [\"laptop-jane\"]\nmessage_words = [\"co-authored-by: example bot\"]\n\n[[repo]]\nname = \"ruled-fork\"\nfirst_commit = %q\n", first))
+	entry = scan()
+	if rulesAt(entry, "fork") != nil || rulesAt(entry, "pushed_commits") != float64(6) {
+		t.Fatalf("ruled repo must scan every commit without fork filtering: %v", entry)
+	}
+	foundBob := false
+	for i := 0; i < rulesLen(rulesAt(entry, "pushed_findings")); i++ {
+		if place, _ := rulesAt(entry, "pushed_findings", i, "place").(string); place == "UPSTREAM:1" {
+			foundBob = true
+		}
+	}
+	if !foundBob {
+		t.Errorf("ruled repo did not scan upstream commits: %v", rulesAt(entry, "pushed_findings"))
+	}
+}
+
+func TestRulesCmdAScanDoesNotTreatOwnReposAsForks(t *testing.T) {
+	s := newRulesSandbox(t)
+	s.rules("selfhosted = [\"forge.example.com\"]\nidentities = [\"Alice <alice@users.noreply.github.com>\"]\nmessage_words = [\"co-authored-by: example bot\"]\n")
+
+	bob := []string{
+		"GIT_AUTHOR_NAME", "Bob Roe", "GIT_AUTHOR_EMAIL", personalAt("bob", "gmail.com"),
+		"GIT_COMMITTER_NAME", "Bob Roe", "GIT_COMMITTER_EMAIL", personalAt("bob", "gmail.com"),
+	}
+	makeRepo := func(name string) string {
+		work, _ := s.repo(name)
+		rulesWrite(t, filepath.Join(work, "CONTRIB"), "mail "+personalAt("bob", "gmail.com")+"\n")
+		s.ok(work, "add", "CONTRIB")
+		if out := s.gitEnv(work, bob, "commit", "-qm", "contrib\n\n"+messageTrailer); out.code != 0 {
+			t.Fatal(out.text())
+		}
+		s.ok(work, "push", "-q", "origin", "main")
+		return work
+	}
+
+	// 1. Single-remote repo with no rule: all commits scanned.
+	single := makeRepo("single")
+	// 2. Repo pushed to GitHub with an unpushed self-hosted sync remote: NOT a fork.
+	withSelfhosted := makeRepo("with-selfhosted")
+	s.ok(withSelfhosted, "remote", "add", "sync", "ssh://git@forge.example.com:2222/team/app.git")
+	// 3. Repo pushed to self-hosted forge with an unpushed remote under the
+	// owner's own GitHub account: NOT a fork.
+	withOwnMirror := makeRepo("with-own-mirror")
+	s.ok(withOwnMirror, "remote", "add", "github", "https://github.com/alice/app.git")
+
+	for _, work := range []string{single, withSelfhosted, withOwnMirror} {
+		out := s.gitdcy(s.root, "rules", "scan", "--format", "json", work)
+		if out.code != 0 {
+			t.Fatal(out.text())
+		}
+		entry := rulesAt(rulesJSON(t, out), "data", "checkouts", 0)
+		if rulesAt(entry, "fork") != nil {
+			t.Errorf("%s wrongly treated as fork: %v", work, entry)
+		}
+		if rulesLen(rulesAt(entry, "pushed_findings")) == 0 {
+			t.Errorf("%s failed to flag third-party commit: %v", work, entry)
+		}
+	}
+}

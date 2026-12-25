@@ -65,7 +65,8 @@ type CheckoutScan struct {
 	HygieneOff *string  `json:"hygiene_off"`
 	// With --mirrors and GitHub asked: public, private or internal (as GitHub
 	// says, lower case), and whether it is a fork (only the owner's own
-	// commits read). Absent when GitHub was not asked or does not list it.
+	// commits read). Fork is also true for a checkout detected as a fork of
+	// someone else's repository. Absent otherwise.
 	Visibility string `json:"visibility,omitempty"`
 	Fork       *bool  `json:"fork,omitempty"`
 }
@@ -287,6 +288,8 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 	cache := pushedLoad(cachePath)
 	base := pushedBase(rulesPath)
 	reviews := historyReviews()
+	ownerIdentities := mirrorsIdentities(file)
+	ownerGitHub := scanGitHubLogins(ownerIdentities)
 	type done struct {
 		found CheckoutScan
 		// What to keep of its pushed commits, by cache key; nil when they
@@ -334,12 +337,27 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 		}
 		allowed := personalOwnIdentities(root, config.allow)
 		kept := map[string]*pushedRead{}
-		if !pushedFromHere(report.repo.gitDir) {
+		var pushed map[string]bool
+		if report.repo.gitDir != "" {
+			pushed = pushedRemotes(report.repo.gitDir)
+		}
+		if report.repo.gitDir != "" && len(pushed) == 0 {
 			off := "nothing was pushed from this checkout, so what is on its remotes came by fetch, someone else's"
 			found.PushedOff = &off
 		} else {
-			against := pushedAgainst(base, allowed)
-			commits, findings, read, err := pushedScan(root, []string{"--remotes"}, nil, sinceText, config, allowed, against, cache.Checkouts[root])
+			var selfhosted []string
+			if file != nil {
+				selfhosted = file.Selfhosted
+			}
+			filters := scanForkFilters(report, pushed, selfhosted, ownerIdentities, ownerGitHub)
+			scanBase := base
+			if len(filters) > 0 {
+				fork := true
+				found.Fork = &fork
+				scanBase += "\x00fork\x00" + strings.Join(filters[0], "\x00")
+			}
+			against := pushedAgainst(scanBase, allowed)
+			commits, findings, read, err := pushedScan(root, []string{"--remotes"}, filters, sinceText, config, allowed, against, cache.Checkouts[root])
 			if err != nil {
 				found.Detail = "what reached a remote could not be read: " + scanFirstLine(chainText(err))
 			} else {
@@ -347,7 +365,7 @@ func rulesScan(rulesPath string, paths []string, since *string, gitdcy, gh strin
 				kept[root] = read
 			}
 			if file != nil {
-				outside, err := scanOutside(root, report.repo.remotes, file.Selfhosted, file.Outside, report.Rule.servesPublic(), sinceText, config.rulesFile, allowed, against, cache.Checkouts, kept)
+				outside, err := scanOutside(root, report.repo.remotes, file.Selfhosted, file.Outside, report.Rule.servesPublic(), filters, sinceText, config.rulesFile, allowed, against, cache.Checkouts, kept)
 				if err != nil {
 					found.Detail = "what reached a public remote could not be read: " + scanFirstLine(chainText(err))
 				} else {
@@ -461,6 +479,137 @@ func scanStaleText(f FetchRefused) string {
 	return fmt.Sprintf("the remote refs of %d checkout(s) are %s, so pulls, pushes and merges against them are not judged (give this device a login for it, then gitdcy checkouts)", f.Checkouts, since)
 }
 
+// scanRemoteTarget is a remote URL's canonical host and owner (first path
+// segment), resolving SSH aliases as remoteAllowed does; false for a local
+// path or a URL without a host and path.
+func scanRemoteTarget(url string) (host, owner string, ok bool) {
+	if isLocal(url) {
+		return "", "", false
+	}
+	norm := normalizeURL(url)
+	h, rest, found := strings.Cut(norm, "/")
+	if !found || h == "" || rest == "" {
+		return "", "", false
+	}
+	if rulesSSH(url) {
+		if real, resolved := sshHostname(h); resolved && real != "" {
+			h = real
+		}
+	}
+	if o, _, hasRepo := strings.Cut(rest, "/"); hasRepo {
+		return h, o, true
+	}
+	return h, "", true
+}
+
+// scanGitHubLogins is the GitHub account names named by GitHub no-reply
+// addresses in addresses.
+func scanGitHubLogins(addresses []string) map[string]bool {
+	logins := map[string]bool{}
+	for _, address := range addresses {
+		local, ok := strings.CutSuffix(strings.ToLower(trim(address)), "@users.noreply.github.com")
+		if !ok {
+			continue
+		}
+		if _, login, hasID := strings.Cut(local, "+"); hasID {
+			local = login
+		}
+		if local != "" {
+			logins[local] = true
+		}
+	}
+	return logins
+}
+
+// scanCheckoutIdentities is base plus any user.email configured in the
+// checkout at root itself, without mirrorsShared.
+func scanCheckoutIdentities(root string, base []string) []string {
+	out, err := gitOutput(root, "config", "--local", "--get-all", "user.email")
+	if err != nil {
+		return base
+	}
+	list := append([]string{}, base...)
+	for _, line := range lines(out) {
+		address := strings.ToLower(trim(line))
+		if address != "" && !contains(mirrorsShared, address) && !contains(list, address) {
+			list = append(list, address)
+		}
+	}
+	return list
+}
+
+// scanForkFilters returns author filters for a checkout that is a fork of
+// someone else's repository: no rule matches it (nor conflicts on it),
+// something was pushed to at least one remote from here, and another remote
+// not pushed from here points to a non-self-hosted repository under a
+// different host or owner. In that checkout only commits authored by the
+// owner's own identities are read, as rulesScanMirrors does for GitHub
+// forks; nil otherwise (every commit is read as before).
+func scanForkFilters(report *RulesReport, pushed map[string]bool, selfhosted, baseIdentities []string, ownerGitHub map[string]bool) [][]string {
+	if report.Rule != nil || len(report.Conflicts) > 0 || report.repo == nil || report.repo.gitDir == "" || len(pushed) == 0 {
+		return nil
+	}
+	type target struct{ host, owner string }
+	pushedTargets := map[target]bool{}
+	pushedOwners := map[string]bool{}
+	githubOwner := ""
+	hasPushed, hasOther := false, false
+	for _, r := range report.repo.remotes {
+		if pushed[r.name] {
+			hasPushed = true
+			for _, u := range r.urls {
+				if h, o, ok := scanRemoteTarget(u); ok {
+					pushedTargets[target{h, o}] = true
+					if o != "" {
+						pushedOwners[o] = true
+					}
+					if h == "github.com" && o != "" && (githubOwner == "" || r.name == "origin") {
+						githubOwner = o
+					}
+				}
+			}
+		} else {
+			hasOther = true
+		}
+	}
+	if !hasPushed || !hasOther {
+		return nil
+	}
+	isFork := false
+	for _, r := range report.repo.remotes {
+		if pushed[r.name] {
+			continue
+		}
+		for _, u := range r.urls {
+			if remoteSelfhosted(u, selfhosted) {
+				continue
+			}
+			h, o, ok := scanRemoteTarget(u)
+			if !ok {
+				continue
+			}
+			if pushedTargets[target{h, o}] {
+				continue
+			}
+			if o != "" && pushedOwners[o] {
+				continue
+			}
+			if h == "github.com" && o != "" && ownerGitHub[o] {
+				continue
+			}
+			isFork = true
+			break
+		}
+		if isFork {
+			break
+		}
+	}
+	if !isFork {
+		return nil
+	}
+	return mirrorsFilters(scanCheckoutIdentities(report.repo.root, baseIdentities), githubOwner)
+}
+
 // scanOutside reads the commits on the checkout's remotes that are not on
 // a self-hosted host (every remote, when its rule serves a public site) for
 // the outside words and for the shapes in patterns.go, from since on, each remote for the words outsideWordsFor
@@ -469,7 +618,7 @@ func scanStaleText(f FetchRefused) string {
 // Each group's commits go through the cache as the pass over every remote
 // does (cache, under the checkout's top folder and the group's words); what
 // to keep is added to kept.
-func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []string, public bool, since, rulesFile string, allowed map[string]bool, against string, cache, kept map[string]*pushedRead) ([]Finding, error) {
+func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []string, public bool, filters [][]string, since, rulesFile string, allowed map[string]bool, against string, cache, kept map[string]*pushedRead) ([]Finding, error) {
 	var keys []string
 	groups := map[string][]string{}
 	words := map[string][]string{}
@@ -495,7 +644,7 @@ func scanOutside(root string, remotes []rulesRemote, selfhosted, outside []strin
 			scope = append(scope, r.name, r.pushURL)
 		}
 		config := personalConfig{wholeWords: words[key], patterns: true, rulesFile: rulesFile, reviewScope: strings.Join(scope, "\x00")}
-		_, found, read, err := pushedScan(root, groups[key], nil, since, config, allowed, against, cache[at])
+		_, found, read, err := pushedScan(root, groups[key], filters, since, config, allowed, against, cache[at])
 		if err != nil {
 			return nil, err
 		}
@@ -586,8 +735,10 @@ func rulesScanMirrors(rulesPath, dir string, since, publishedAt, githubOwner *st
 	if owner := mirrorsOwner(githubOwner, dir); owner != "" && len(paths) > 0 {
 		github = mirrorsAsk(gh, owner)
 		filters := mirrorsFilters(mirrorsIdentities(file), owner)
-		forkFilters = filters
-		forkKey = strings.Join(filters[0], "\x00")
+		if len(filters) > 0 {
+			forkFilters = filters
+			forkKey = strings.Join(filters[0], "\x00")
+		}
 	}
 	cachePath := pushedPath()
 	cache := pushedLoad(cachePath)

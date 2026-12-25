@@ -151,6 +151,9 @@ func mirrorsFilters(addresses []string, owner string) [][]string {
 	if owner != "" {
 		patterns = append(patterns, "<([0-9]+\\+)?"+regexp.QuoteMeta(strings.ToLower(owner))+"@users\\.noreply\\.github\\.com>")
 	}
+	if len(patterns) == 0 {
+		return nil
+	}
 	words := []string{"--extended-regexp", "--regexp-ignore-case"}
 	for _, p := range patterns {
 		words = append(words, "--author="+p)

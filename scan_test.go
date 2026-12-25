@@ -31,3 +31,34 @@ func TestScanWorkIsSpreadAndKeptInOrder(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+func TestScanRemoteTargetAndGitHubLogins(t *testing.T) {
+	for _, c := range []struct {
+		url         string
+		host, owner string
+		ok          bool
+	}{
+		{"https://github.com/Alice/Project.git", "github.com", "alice", true},
+		{"https://gitlab.com/Group/Sub/Repo.git", "gitlab.com", "group", true},
+		{"https://git.example.org/project.git", "git.example.org", "", true},
+		{"../local-forge.git", "", "", false},
+		{"/srv/repos/app.git", "", "", false},
+	} {
+		h, o, ok := scanRemoteTarget(c.url)
+		if h != c.host || o != c.owner || ok != c.ok {
+			t.Errorf("%q: got (%q, %q, %v), want (%q, %q, %v)", c.url, h, o, ok, c.host, c.owner, c.ok)
+		}
+	}
+	logins := scanGitHubLogins([]string{
+		"Alice@users.noreply.github.com",
+		"123456+Bob@users.noreply.github.com",
+		"carol@example.com",
+	})
+	want := map[string]bool{"alice": true, "bob": true}
+	if !reflect.DeepEqual(logins, want) {
+		t.Errorf("logins: got %v, want %v", logins, want)
+	}
+	if got := mirrorsFilters(nil, ""); got != nil {
+		t.Errorf("empty mirrorsFilters: got %v, want nil", got)
+	}
+}
