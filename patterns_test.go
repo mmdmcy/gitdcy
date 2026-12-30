@@ -45,6 +45,7 @@ func TestPatternsFindHomePathsTailnetAddressesAndIBANs(t *testing.T) {
 		{"http://100.101.102.103/24", "tailnet-address", "100.…"},
 		{"http://100.101.102.103/24/users", "tailnet-address", "100.…"},
 		{"http://user@100.101.102.103/32", "tailnet-address", "100.…"},
+		{"://100.101.102.103/24", "tailnet-address", "100.…"},
 		{"100.101.102.103/123", "tailnet-address", "100.…"},
 		{"addr fd7a:115c:a1e0::1234 up", "tailnet-address", "fd7a:115c:a1e0:…"},
 		{"[FD7A:115C:A1E0:AB12:4843:CD96:6262:1A2B]:22", "tailnet-address", "fd7a:115c:a1e0:…"},
@@ -67,7 +68,7 @@ func TestPatternsLeavePlaceholdersAndRangesAlone(t *testing.T) {
 		"/home/your-name/x", "/home/*/x", "/home/u/x", "/home/.config/x", `C:\Users\Administrator\x`, "/Users/.../x", "~/x and $HOME/x",
 		"https://example.com/home/news/", "https://example.com/Users/123/profile", "api/home/x",
 		"/var/home", "/home", "/home/",
-		"resolver 100.100.100.100", "100.64.0.0 to 100.127.255.255", "here.tail.ts.net", "range 100.64.0.0/10", "100.101.102.103/32", "allow 100.101.102.103/24, next", "100.101.102.103/24.", "8.8.8.8 and 192.168.1.10 and 100.63.255.255 and 100.128.0.1",
+		"resolver 100.100.100.100", "100.64.0.0 to 100.127.255.255", "here.tail.ts.net", "range 100.64.0.0/10", "100.101.102.103/32", "allow 100.101.102.103/24, next", "100.101.102.103/24.", "http://example.com/100.101.102.103/24", "/100.101.102.103/24", "8.8.8.8 and 192.168.1.10 and 100.63.255.255 and 100.128.0.1",
 		"version 1.100.101.102.103", "fd7a:115c:a1e0::/48", "*.ts.net", "your-tailnet.ts.net", "machine.tailnet-name.ts.net",
 		"example.ts.net.au", "NL91ABNA0417164301", "NL91ABNA041716430", "XX91ABNA0417164300", "sha NL91ABNA0417164300X",
 	} {
@@ -77,6 +78,22 @@ func TestPatternsLeavePlaceholdersAndRangesAlone(t *testing.T) {
 	}
 	if !ibanValid(patternIBANGB) || !ibanValid(patternIBANNL) {
 		t.Error("the examples pass the check")
+	}
+}
+
+func TestPatternsIPv4CIDRLongLine(t *testing.T) {
+	line := strings.Repeat("100.64.0.1/24 ", 10000)
+	if found := patternsIn(line, map[string]bool{}); len(found) != 0 {
+		t.Fatalf("unexpected findings: %v", patternKinds(found))
+	}
+	if !isIPv4CIDR("http://example.com/100.101.102.103/24", 19, 34) {
+		t.Error("path after host should still be treated as CIDR")
+	}
+	if isIPv4CIDR("http://100.101.102.103/24", 7, 22) {
+		t.Error("URL host should not be treated as CIDR")
+	}
+	if isIPv4CIDR("http://user@100.101.102.103/32", 12, 27) {
+		t.Error("URL host with userinfo should not be treated as CIDR")
 	}
 }
 

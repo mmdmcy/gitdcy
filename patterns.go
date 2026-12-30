@@ -204,11 +204,8 @@ func isIPv4CIDR(line string, start, end int) bool {
 	if end >= len(line) || line[end] != '/' {
 		return false
 	}
-	if at := strings.LastIndex(line[:start], "://"); at >= 0 {
-		between := line[at+3 : start]
-		if !strings.ContainsAny(between, "/ \t") {
-			return false
-		}
+	if j := strings.LastIndexAny(line[:start], "/ \t"); j >= 2 && line[j] == '/' && line[j-2] == ':' && line[j-1] == '/' {
+		return false
 	}
 	i := end + 1
 	digits := 0

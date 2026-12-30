@@ -470,7 +470,7 @@ func personalHeader(record string) bool {
 // read-only).
 func personalLog(repo string, revs []string, stdin string, config personalConfig, allowed map[string]bool) ([]personalCommit, error) {
 	args := []string{
-		"-c", "core.quotePath=false", "log", "-p", "--diff-merges=first-parent", "-U0", "--no-color", "--no-renames", "--full-index",
+		"-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false", "log", "-p", "--diff-merges=first-parent", "-U0", "--no-color", "--no-renames", "--full-index",
 		"--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
 		"--format=%x1e%H%x1f%h%x1f%an <%ae>%x1f%cn <%ce>%x1f%B%x1f",
 	}
@@ -571,7 +571,7 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 					if oldLeft > 0 {
 						oldLeft--
 					}
-				} else if strings.HasPrefix(line, " ") {
+				} else if line == "" || strings.HasPrefix(line, " ") {
 					lineNo++
 					if oldLeft > 0 {
 						oldLeft--

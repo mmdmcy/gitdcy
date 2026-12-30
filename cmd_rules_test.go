@@ -1609,16 +1609,32 @@ func TestMirrorsIdentitiesIncludesGlobalInclude(t *testing.T) {
 	home := filepath.Join(dir, "home")
 	rulesMkdir(t, filepath.Join(home, ".config", "gitdcy"))
 	inc := filepath.Join(dir, "included.gitconfig")
+	cond := filepath.Join(dir, "conditional.gitconfig")
+	workDir := filepath.Join(dir, "work-repos")
+	repo := filepath.Join(workDir, "repo")
+	rulesMkdir(t, repo)
 	rulesWrite(t, inc, "[user]\n\temail = included@example.com\n")
-	rulesWrite(t, filepath.Join(home, ".gitconfig"), "[include]\n\tpath = "+inc+"\n")
+	rulesWrite(t, cond, "[user]\n\temail = cond-only@example.com\n")
+	rulesWrite(t, filepath.Join(home, ".gitconfig"),
+		"[include]\n\tpath = "+inc+"\n[includeIf \"gitdir:"+filepath.ToSlash(workDir)+"/\"]\n\tpath = "+cond+"\n")
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
 
+	// Initialise a repo inside workDir and chdir into it to ensure conditional
+	// includeIf rules do not leak into global mirrorsIdentities lookups.
+	if err := exec.Command("git", "-C", repo, "init", "-q").Run(); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
 	ids := mirrorsIdentities(nil)
 	if !contains(ids, "included@example.com") {
 		t.Errorf("mirrorsIdentities missed global [include] email: %v", ids)
+	}
+	if contains(ids, "cond-only@example.com") {
+		t.Errorf("mirrorsIdentities leaked conditional [includeIf] email from cwd: %v", ids)
 	}
 }
 
@@ -1653,5 +1669,27 @@ func TestRulesCmdScanMarksFailedHistoryReadAsError(t *testing.T) {
 	}
 	if !strings.Contains(humanOut.stdout, "error:") || !strings.Contains(humanOut.stdout, "could not be read") {
 		t.Fatalf("human output missing error detail:\n%s", humanOut.stdout)
+	}
+}
+
+func TestRulesCmdMirrorsFailedHistoryReadPrintsErrorOnce(t *testing.T) {
+	s := newRulesSandbox(t)
+	s.rules("selfhosted = [\"forge.example.com\"]\n")
+	work, _ := s.repo("app")
+	s.commit(work, "a.txt", "hello\n")
+	mirrors := filepath.Join(s.root, "mirrors")
+	rulesMkdir(t, mirrors)
+	bare := filepath.Join(mirrors, "app.git")
+	s.ok(s.root, "init", "-q", "--bare", bare)
+	s.ok(work, "push", "-q", bare, "main")
+	s.ok(bare, "config", "remote.origin.url", "ssh://git@forge.example.com:2222/team/app.git")
+	s.ok(bare, "config", "diff.algorithm", "no-such-algorithm")
+
+	out := s.gitdcy(s.root, "rules", "scan", "--mirrors", mirrors)
+	if out.code != 0 {
+		t.Fatal(out.text())
+	}
+	if got := strings.Count(out.stdout, "could not be read:"); got != 1 {
+		t.Fatalf("expected mirror error to be printed once, got %d:\n%s", got, out.stdout)
 	}
 }

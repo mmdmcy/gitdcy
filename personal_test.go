@@ -103,3 +103,36 @@ func TestPersonalLogScansAddedLinesStartingWithDoublePlus(t *testing.T) {
 		}
 	}
 }
+
+func TestPersonalLogHandlesSuppressedBlankContextLines(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, _ := s.repo("app")
+	s.ok(work, "config", "diff.suppressBlankEmpty", "true")
+	s.ok(work, "config", "diff.interHunkContext", "10")
+	s.commit(work, "a.txt", "line1\n\nline3\nline4\nline5\n")
+	s.commit(work, "b.txt", "clean\n")
+	addrA := personalAt("first", "gmail.com")
+	addrB := personalAt("second", "gmail.com")
+	rulesWrite(t, work+"/a.txt", "LINE1\n\nline3\nline4\n"+addrA+"\n")
+	rulesWrite(t, work+"/b.txt", addrB+"\n")
+	s.ok(work, "commit", "-qam", "edit across blank context")
+	commits, err := personalLog(work, []string{"-n", "1"}, "", personalConfig{}, map[string]bool{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commits) != 1 {
+		t.Fatalf("got %d commits", len(commits))
+	}
+	got := map[string]string{}
+	for _, f := range commits[0].findings {
+		got[f.Place] = f.Shown
+	}
+	for place, want := range map[string]string{
+		"a.txt:5": "f…@gmail.com",
+		"b.txt:1": "s…@gmail.com",
+	} {
+		if got[place] != want {
+			t.Errorf("place %s: got %q, want %q (all findings: %+v)", place, got[place], want, commits[0].findings)
+		}
+	}
+}

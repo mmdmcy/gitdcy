@@ -8,6 +8,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -116,7 +117,11 @@ func mirrorsIdentities(file *RulesFile) []string {
 			list = append(list, address)
 		}
 	}
-	if out, err := exec.Command("git", "config", "--global", "--includes", "--get-all", "user.email").Output(); err == nil {
+	cmd := exec.Command("git", "config", "--global", "--includes", "--get-all", "user.email")
+	// Resolve global config outside the caller's working directory so
+	// conditional [includeIf "gitdir:..."] entries do not leak across scans.
+	cmd.Dir = os.TempDir()
+	if out, err := cmd.Output(); err == nil {
 		for _, line := range lines(string(out)) {
 			add(line)
 		}

@@ -407,7 +407,7 @@ func rulesPrintScan(r *ScanReport) {
 				continue
 			}
 		}
-		if r.Mirrors != nil && c.Detail != "" {
+		if r.Mirrors != nil && c.State == "ok" && c.Detail != "" {
 			fmt.Printf("    - %s\n", c.Detail)
 		}
 		if len(c.Conflicts) > 0 {
