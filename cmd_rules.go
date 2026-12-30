@@ -403,7 +403,9 @@ func rulesPrintScan(r *ScanReport) {
 		fmt.Printf("  %s%s\n", c.Path, rule)
 		if c.State != "ok" {
 			fmt.Printf("    %s: %s\n", c.State, c.Detail)
-			continue
+			if c.Repository == "" {
+				continue
+			}
 		}
 		if r.Mirrors != nil && c.Detail != "" {
 			fmt.Printf("    - %s\n", c.Detail)

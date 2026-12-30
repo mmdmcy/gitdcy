@@ -116,7 +116,7 @@ func mirrorsIdentities(file *RulesFile) []string {
 			list = append(list, address)
 		}
 	}
-	if out, err := exec.Command("git", "config", "--global", "--get-all", "user.email").Output(); err == nil {
+	if out, err := exec.Command("git", "config", "--global", "--includes", "--get-all", "user.email").Output(); err == nil {
 		for _, line := range lines(string(out)) {
 			add(line)
 		}

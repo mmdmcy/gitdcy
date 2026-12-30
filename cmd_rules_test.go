@@ -1439,3 +1439,219 @@ func TestRulesCmdAScanDoesNotTreatOwnReposAsForks(t *testing.T) {
 		}
 	}
 }
+
+func TestRulesCmdScanMultiPushURLRemoteScansPublicDestination(t *testing.T) {
+	s := newRulesSandbox(t)
+	s.rules("selfhosted = [\"forge.example.com\"]\noutside = [\"laptop-jane\"]\n")
+	work, _ := s.repo("app")
+	s.commit(work, "notes.txt", "from /home/alice/app on laptop-jane\n")
+	s.ok(work, "push", "-q", "origin", "main")
+	// Add a self-hosted push URL first and a public push URL second.
+	s.ok(work, "remote", "set-url", "--push", "--add", "origin", "ssh://git@forge.example.com:2222/team/app.git")
+	s.ok(work, "remote", "set-url", "--push", "--add", "origin", "https://github.com/example-org/app.git")
+
+	out := s.gitdcy(s.root, "rules", "scan", "--format", "json", work)
+	if out.code != 0 {
+		t.Fatal(out.text())
+	}
+	entry := rulesAt(rulesJSON(t, out), "data", "checkouts", 0)
+	kinds := map[string]bool{}
+	for i := 0; i < rulesLen(rulesAt(entry, "pushed_findings")); i++ {
+		if k, ok := rulesAt(entry, "pushed_findings", i, "kind").(string); ok {
+			kinds[k] = true
+		}
+	}
+	if !kinds["home-path"] || !kinds["personal-word"] {
+		t.Fatalf("expected public push URL findings when local push URL is first, got: %v", entry)
+	}
+}
+
+func TestRulesCmdScanRequiresPositiveForkEvidence(t *testing.T) {
+	s := newRulesSandbox(t)
+	s.rules("selfhosted = [\"forge.example.com\"]\n")
+	bob := []string{
+		"GIT_AUTHOR_NAME", "Bob Roe", "GIT_AUTHOR_EMAIL", personalAt("bob", "gmail.com"),
+		"GIT_COMMITTER_NAME", "Bob Roe", "GIT_COMMITTER_EMAIL", personalAt("bob", "gmail.com"),
+	}
+	work, _ := s.repo("app")
+	rulesWrite(t, filepath.Join(work, "CONTRIB"), "mail "+personalAt("bob", "gmail.com")+"\n")
+	s.ok(work, "add", "CONTRIB")
+	if out := s.gitEnv(work, bob, "commit", "-qm", "contrib"); out.code != 0 {
+		t.Fatal(out.text())
+	}
+	s.ok(work, "push", "-q", "origin", "main")
+
+	// 1. Unpushed public remote under another owner with NO fetched refs.
+	s.ok(work, "remote", "add", "other", "https://github.com/other-org/unrelated.git")
+	out := s.gitdcy(s.root, "rules", "scan", "--format", "json", work)
+	if out.code != 0 {
+		t.Fatal(out.text())
+	}
+	entry := rulesAt(rulesJSON(t, out), "data", "checkouts", 0)
+	if rulesAt(entry, "fork") != nil {
+		t.Fatalf("unfetched remote wrongly marked checkout as fork: %v", entry)
+	}
+	if rulesLen(rulesAt(entry, "pushed_findings")) == 0 {
+		t.Fatalf("unfetched remote suppressed third-party commit finding: %v", entry)
+	}
+
+	// 2. Fetched remote with unrelated history (no shared root commit).
+	unrelatedBare := filepath.Join(s.root, "unrelated.git")
+	s.ok(s.root, "init", "-q", "--bare", unrelatedBare)
+	unrelatedWork := filepath.Join(s.root, "unrelated-work")
+	s.ok(s.root, "init", "-q", unrelatedWork)
+	s.commit(unrelatedWork, "README", "unrelated root\n")
+	s.ok(unrelatedWork, "remote", "add", "origin", unrelatedBare)
+	s.ok(unrelatedWork, "push", "-q", "origin", "main")
+
+	s.ok(work, "remote", "set-url", "other", unrelatedBare)
+	s.ok(work, "fetch", "-q", "other")
+	s.ok(work, "remote", "set-url", "other", "https://github.com/other-org/unrelated.git")
+
+	out = s.gitdcy(s.root, "rules", "scan", "--format", "json", work)
+	if out.code != 0 {
+		t.Fatal(out.text())
+	}
+	entry = rulesAt(rulesJSON(t, out), "data", "checkouts", 0)
+	if rulesAt(entry, "fork") != nil {
+		t.Fatalf("unrelated fetched remote wrongly marked checkout as fork: %v", entry)
+	}
+	if rulesLen(rulesAt(entry, "pushed_findings")) == 0 {
+		t.Fatalf("unrelated fetched remote suppressed third-party commit finding: %v", entry)
+	}
+}
+
+func TestRulesCmdScanIncludesConditionalGitIdentities(t *testing.T) {
+	s := newRulesSandbox(t)
+	workDir := filepath.Join(s.root, "work-repos")
+	rulesMkdir(t, workDir)
+	globalInc := filepath.Join(s.root, "global-inc.gitconfig")
+	condInc := filepath.Join(s.root, "cond-inc.gitconfig")
+	rulesWrite(t, globalInc, "[user]\n\temail = included@example.com\n")
+	rulesWrite(t, condInc, "[user]\n\temail = cond-owner@example.com\n")
+	globalCfg := filepath.Join(s.root, "home", ".gitconfig")
+	prevCfg, _ := os.ReadFile(globalCfg)
+	rulesWrite(t, globalCfg, string(prevCfg)+"\n[include]\n\tpath = "+globalInc+"\n[includeIf \"gitdir:"+filepath.ToSlash(workDir)+"/\"]\n\tpath = "+condInc+"\n")
+
+	// Set up an upstream repo and fork checkout inside workDir.
+	upstreamBare := filepath.Join(s.root, "upstream.git")
+	forkBare := filepath.Join(s.root, "fork.git")
+	s.ok(s.root, "init", "-q", "--bare", upstreamBare)
+	s.ok(s.root, "init", "-q", "--bare", forkBare)
+	upWork := filepath.Join(s.root, "upstream-work")
+	s.ok(s.root, "init", "-q", upWork)
+	bob := []string{
+		"GIT_AUTHOR_NAME", "Bob Roe", "GIT_AUTHOR_EMAIL", personalAt("bob", "gmail.com"),
+		"GIT_COMMITTER_NAME", "Bob Roe", "GIT_COMMITTER_EMAIL", personalAt("bob", "gmail.com"),
+	}
+	rulesWrite(t, filepath.Join(upWork, "UPSTREAM"), "mail "+personalAt("bob", "gmail.com")+"\n")
+	s.ok(upWork, "add", "UPSTREAM")
+	if out := s.gitEnv(upWork, bob, "commit", "-qm", "upstream"); out.code != 0 {
+		t.Fatal(out.text())
+	}
+	s.ok(upWork, "remote", "add", "origin", upstreamBare)
+	s.ok(upWork, "push", "-q", "origin", "main")
+
+	work := filepath.Join(workDir, "fork")
+	s.ok(s.root, "clone", "-q", upstreamBare, work)
+	s.ok(work, "remote", "rename", "origin", "upstream")
+	s.ok(work, "remote", "set-url", "upstream", "https://github.com/upstream-org/project.git")
+	s.ok(work, "remote", "add", "origin", forkBare)
+
+	// Commit using the conditionally included identity (not in --local or --global without --includes).
+	cond := []string{
+		"GIT_AUTHOR_NAME", "Cond Owner", "GIT_AUTHOR_EMAIL", "cond-owner@example.com",
+		"GIT_COMMITTER_NAME", "Cond Owner", "GIT_COMMITTER_EMAIL", "cond-owner@example.com",
+	}
+	rulesWrite(t, filepath.Join(work, "COND"), "from /home/alice/cond\n")
+	s.ok(work, "add", "COND")
+	if out := s.gitEnv(work, cond, "commit", "-qm", "conditional owner commit"); out.code != 0 {
+		t.Fatal(out.text())
+	}
+	// Also commit using the globally included identity.
+	glob := []string{
+		"GIT_AUTHOR_NAME", "Global Owner", "GIT_AUTHOR_EMAIL", "included@example.com",
+		"GIT_COMMITTER_NAME", "Global Owner", "GIT_COMMITTER_EMAIL", "included@example.com",
+	}
+	rulesWrite(t, filepath.Join(work, "GLOB"), "from /home/alice/glob\n")
+	s.ok(work, "add", "GLOB")
+	if out := s.gitEnv(work, glob, "commit", "-qm", "global included owner commit"); out.code != 0 {
+		t.Fatal(out.text())
+	}
+	s.ok(work, "push", "-q", "origin", "main")
+	s.ok(work, "remote", "set-url", "origin", "https://github.com/alice/project.git")
+
+	s.rules("selfhosted = [\"forge.example.com\"]\n")
+	out := s.gitdcy(s.root, "rules", "scan", "--format", "json", work)
+	if out.code != 0 {
+		t.Fatal(out.text())
+	}
+	entry := rulesAt(rulesJSON(t, out), "data", "checkouts", 0)
+	if rulesAt(entry, "fork") != true {
+		t.Fatalf("expected fork checkout: %v", entry)
+	}
+	places := map[string]bool{}
+	for i := 0; i < rulesLen(rulesAt(entry, "pushed_findings")); i++ {
+		if p, ok := rulesAt(entry, "pushed_findings", i, "place").(string); ok {
+			places[p] = true
+		}
+	}
+	if !places["COND:1"] || !places["GLOB:1"] {
+		t.Fatalf("expected both conditional and global included identities to be scanned, got: %v", entry)
+	}
+	if places["UPSTREAM:1"] {
+		t.Fatalf("upstream commit leaked into fork scan: %v", entry)
+	}
+}
+
+func TestMirrorsIdentitiesIncludesGlobalInclude(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	rulesMkdir(t, filepath.Join(home, ".config", "gitdcy"))
+	inc := filepath.Join(dir, "included.gitconfig")
+	rulesWrite(t, inc, "[user]\n\temail = included@example.com\n")
+	rulesWrite(t, filepath.Join(home, ".gitconfig"), "[include]\n\tpath = "+inc+"\n")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
+
+	ids := mirrorsIdentities(nil)
+	if !contains(ids, "included@example.com") {
+		t.Errorf("mirrorsIdentities missed global [include] email: %v", ids)
+	}
+}
+
+func TestRulesCmdScanMarksFailedHistoryReadAsError(t *testing.T) {
+	s := newRulesSandbox(t)
+	s.rules("selfhosted = [\"forge.example.com\"]\n")
+	work, _ := s.repo("app")
+	s.commit(work, "a.txt", "hello\n")
+	s.ok(work, "push", "-q", "origin", "main")
+	// Trigger a real git log -p failure without breaking rulesOpen.
+	s.ok(work, "config", "diff.algorithm", "no-such-algorithm")
+
+	jsonOut := s.gitdcy(s.root, "rules", "scan", "--format", "json", work)
+	if jsonOut.code != 0 {
+		t.Fatal(jsonOut.text())
+	}
+	entry := rulesAt(rulesJSON(t, jsonOut), "data", "checkouts", 0)
+	if rulesAt(entry, "state") != "error" {
+		t.Fatalf("expected state=error for failed history read, got: %v", entry)
+	}
+	detail, _ := rulesAt(entry, "detail").(string)
+	if !strings.Contains(detail, "could not be read") {
+		t.Fatalf("expected error detail, got: %q", detail)
+	}
+
+	humanOut := s.gitdcy(s.root, "rules", "scan", work)
+	if humanOut.code != 0 {
+		t.Fatal(humanOut.text())
+	}
+	if strings.Contains(humanOut.stdout, "nothing left lying around") {
+		t.Fatalf("human output misreported failed scan as clean:\n%s", humanOut.stdout)
+	}
+	if !strings.Contains(humanOut.stdout, "error:") || !strings.Contains(humanOut.stdout, "could not be read") {
+		t.Fatalf("human output missing error detail:\n%s", humanOut.stdout)
+	}
+}

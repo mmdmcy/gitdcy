@@ -575,8 +575,20 @@ type rulesRemote struct {
 	name string
 	// Its URLs (push and fetch), as configured.
 	urls []string
-	// The URL a push goes to (`git remote get-url --push`); "" for none.
+	// The first URL a push goes to (`git remote get-url --push`); "" for none.
 	pushURL string
+	// Every URL a push goes to (`git remote get-url --push --all`).
+	pushURLs []string
+}
+
+func (r rulesRemote) pushTargets() []string {
+	if len(r.pushURLs) > 0 {
+		return r.pushURLs
+	}
+	if r.pushURL != "" {
+		return []string{r.pushURL}
+	}
+	return nil
 }
 
 type rulesRepo struct {
@@ -681,14 +693,19 @@ func rulesOpen(path string) (*rulesRepo, error) {
 			if err != nil {
 				continue
 			}
-			// The first push URL is the one `get-url --push` names.
-			if first := lines(out); i == 0 && len(first) > 0 {
-				remote.pushURL = trim(first[0])
-			}
 			for _, url := range lines(out) {
-				if url = trim(url); url != "" && !contains(remote.urls, url) {
-					remote.urls = append(remote.urls, url)
+				if url = trim(url); url != "" {
+					if i == 0 && !contains(remote.pushURLs, url) {
+						remote.pushURLs = append(remote.pushURLs, url)
+					}
+					if !contains(remote.urls, url) {
+						remote.urls = append(remote.urls, url)
+					}
 				}
+			}
+			// The first push URL is the one `get-url --push` names.
+			if i == 0 && len(remote.pushURLs) > 0 {
+				remote.pushURL = remote.pushURLs[0]
 			}
 		}
 		repo.remotes = append(repo.remotes, remote)
