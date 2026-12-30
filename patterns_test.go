@@ -33,10 +33,19 @@ func TestPatternsFindHomePathsTailnetAddressesAndIBANs(t *testing.T) {
 		{`"path": "/Users/alice/Library/x"`, "home-path", "/Users/a…"},
 		{`C:\Users\alice\AppData`, "home-path", `C:\Users\a…`},
 		{`{"dir": "C:\\Users\\alice\\AppData"}`, "home-path", `C:\Users\a…`},
+		{`C:\Users\Alex Smith\Documents`, "home-path", `C:\Users\A…`},
+		{`{"dir": "C:\\Users\\Alex Smith\\Documents"}`, "home-path", `C:\Users\A…`},
+		{`C:\Users\Alex Smith/notes`, "home-path", `C:\Users\A…`},
 		{"C:/Users/alice/AppData", "home-path", "/Users/a…"},
 		{"file:///home/alice/notes.txt", "home-path", "/home/a…"},
 		{"ssh 100.101.102.103", "tailnet-address", "100.…"},
 		{"server = 100.127.255.1:8080", "tailnet-address", "100.…"},
+		{"http://100.101.102.103/api/v1", "tailnet-address", "100.…"},
+		{"https://100.101.102.103/", "tailnet-address", "100.…"},
+		{"http://100.101.102.103/24", "tailnet-address", "100.…"},
+		{"http://100.101.102.103/24/users", "tailnet-address", "100.…"},
+		{"http://user@100.101.102.103/32", "tailnet-address", "100.…"},
+		{"100.101.102.103/123", "tailnet-address", "100.…"},
 		{"addr fd7a:115c:a1e0::1234 up", "tailnet-address", "fd7a:115c:a1e0:…"},
 		{"[FD7A:115C:A1E0:AB12:4843:CD96:6262:1A2B]:22", "tailnet-address", "fd7a:115c:a1e0:…"},
 		{"open https://host.tail1a2b.ts.net/ now", "tailnet-address", "h….ts.net"},
@@ -54,11 +63,11 @@ func TestPatternsLeavePlaceholdersAndRangesAlone(t *testing.T) {
 	for _, line := range []string{
 		"/home/user/.config", "/home/USERNAME/x", "/home/$USER/x", "/home/${USER}/x", "/home/<name>/x",
 		"/home/%USERNAME%/x", "/home/…/x", "/home/runner/work", "/home/linuxbrew/.linuxbrew",
-		"/Users/Shared/x", `C:\Users\Public\x`, `C:\Users\Default\x`, `C:\Users\All Users\x`,
+		"/Users/Shared/x", `C:\Users\Public\x`, `C:\Users\Default\x`, `C:\Users\All Users\x`, `C:\Users\alice is here`,
 		"/home/your-name/x", "/home/*/x", "/home/u/x", "/home/.config/x", `C:\Users\Administrator\x`, "/Users/.../x", "~/x and $HOME/x",
 		"https://example.com/home/news/", "https://example.com/Users/123/profile", "api/home/x",
 		"/var/home", "/home", "/home/",
-		"resolver 100.100.100.100", "100.64.0.0 to 100.127.255.255", "here.tail.ts.net", "range 100.64.0.0/10", "8.8.8.8 and 192.168.1.10 and 100.63.255.255 and 100.128.0.1",
+		"resolver 100.100.100.100", "100.64.0.0 to 100.127.255.255", "here.tail.ts.net", "range 100.64.0.0/10", "100.101.102.103/32", "allow 100.101.102.103/24, next", "100.101.102.103/24.", "8.8.8.8 and 192.168.1.10 and 100.63.255.255 and 100.128.0.1",
 		"version 1.100.101.102.103", "fd7a:115c:a1e0::/48", "*.ts.net", "your-tailnet.ts.net", "machine.tailnet-name.ts.net",
 		"example.ts.net.au", "NL91ABNA0417164301", "NL91ABNA041716430", "XX91ABNA0417164300", "sha NL91ABNA0417164300X",
 	} {
@@ -83,6 +92,17 @@ func TestPatternsTheAllowListExemptsAnExactValue(t *testing.T) {
 	got := patternKinds(patternsIn(line, allowed))
 	if len(got) != 1 || got[0] != "tailnet-address 100.…" {
 		t.Errorf("only the address not allowed is left: %v", got)
+	}
+	// Spaced Windows names require matching the full name, not just its first token.
+	spaced := `C:\Users\Alex Smith\Documents`
+	if got := patternsIn(spaced, map[string]bool{"alex": true}); len(got) != 1 {
+		t.Errorf("first token alone exempted spaced name: %v", patternKinds(got))
+	}
+	if got := patternsIn(spaced, map[string]bool{"alex smith": true}); len(got) != 0 {
+		t.Errorf("full spaced name should be exempted: %v", patternKinds(got))
+	}
+	if got := patternsIn(spaced, map[string]bool{`c:\users\alex smith`: true}); len(got) != 0 {
+		t.Errorf("full spaced folder should be exempted: %v", patternKinds(got))
 	}
 }
 

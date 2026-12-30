@@ -38,14 +38,15 @@ var patternPlaceholders = []string{
 	"ubuntu", "root", "vagrant", "codespace", "node", "app", "builder", "shared",
 	"public", "default", "linuxbrew", "vscode", "gitpod", "test", "tester",
 	"admin", "administrator", "guest", "someone", "owner", "janedoe", "johndoe",
-	"jane", "john",
+	"jane", "john", "all users",
 }
 
 var (
 	// A home folder: the separator before it must start a path (not the
 	// middle of a URL's path), and the name ends at the next separator.
-	patternHome = regexp.MustCompile(`(?:^|[^A-Za-z0-9._~/\\-]|file://)(/home/|/Users/|[A-Za-z]:\\{1,2}[Uu][Ss][Ee][Rr][Ss]\\{1,2})([^/\\\s"'` + "`" + `()\[\],;:|=]+)`)
-	patternName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	patternHome      = regexp.MustCompile(`(?:^|[^A-Za-z0-9._~/\\-]|file://)(/home/|/Users/|[A-Za-z]:\\{1,2}[Uu][Ss][Ee][Rr][Ss]\\{1,2})([^/\\\s"'` + "`" + `()\[\],;:|=]+)`)
+	patternName      = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	patternNameSpace = regexp.MustCompile(`^[A-Za-z0-9._ -]+$`)
 	patternIPv4 = regexp.MustCompile(`[0-9]{1,3}(?:\.[0-9]{1,3}){3}`)
 	patternTS   = regexp.MustCompile(`(?i)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net`)
 )
@@ -84,11 +85,16 @@ func patternsIn(line string, allowed map[string]bool) []personalFound {
 	for _, m := range homes {
 		prefix, name := line[m[2]:m[3]], strings.TrimRight(line[m[4]:m[5]], ".")
 		windows := !strings.HasPrefix(prefix, "/")
-		// C:\Users\All Users\: a name with a space is not read whole.
+		// Windows usernames can contain spaces: capture up to the next path
+		// separator before checking placeholders.
 		if windows && m[5] < len(line) && line[m[5]] == ' ' {
-			continue
+			full, ok := patternWindowsSpacedName(line, m[4])
+			if !ok {
+				continue
+			}
+			name = full
 		}
-		if !patternHomeName(name) {
+		if !patternHomeName(name, windows) {
 			continue
 		}
 		folder := prefix + name
@@ -103,7 +109,7 @@ func patternsIn(line string, allowed map[string]bool) []personalFound {
 		if start > 0 && (isASCIIDigit(line[start-1]) || line[start-1] == '.') {
 			continue
 		}
-		if end < len(line) && (isASCIIDigit(line[end]) || line[end] == '/' ||
+		if end < len(line) && (isASCIIDigit(line[end]) || isIPv4CIDR(line, start, end) ||
 			line[end] == '.' && end+1 < len(line) && isASCIIDigit(line[end+1])) {
 			continue
 		}
@@ -171,11 +177,72 @@ var (
 	patternTailnetLast = netip.MustParseAddr("100.127.255.255")
 )
 
+// patternWindowsSpacedName reads a Windows folder name containing spaces from
+// start up to the next path separator.
+func patternWindowsSpacedName(line string, start int) (string, bool) {
+	end := start
+	for end < len(line) {
+		c := line[end]
+		if c == '\\' || c == '/' {
+			raw := strings.TrimRight(line[start:end], ".")
+			if raw == "" || strings.HasPrefix(raw, " ") || strings.HasSuffix(raw, " ") {
+				return "", false
+			}
+			return raw, true
+		}
+		if strings.IndexByte("\"'`()[]{},;:|=	\r\n", c) >= 0 {
+			return "", false
+		}
+		end++
+	}
+	return "", false
+}
+
+// isIPv4CIDR reports whether line[start:end] is followed by CIDR network-prefix
+// notation (/0 through /32) rather than a URL path.
+func isIPv4CIDR(line string, start, end int) bool {
+	if end >= len(line) || line[end] != '/' {
+		return false
+	}
+	if at := strings.LastIndex(line[:start], "://"); at >= 0 {
+		between := line[at+3 : start]
+		if !strings.ContainsAny(between, "/ \t") {
+			return false
+		}
+	}
+	i := end + 1
+	digits := 0
+	val := 0
+	for i < len(line) && isASCIIDigit(line[i]) {
+		val = val*10 + int(line[i]-'0')
+		digits++
+		i++
+		if digits > 2 {
+			return false
+		}
+	}
+	if digits == 0 || val > 32 {
+		return false
+	}
+	if i < len(line) {
+		c := line[i]
+		if isASCIIAlnum(rune(c)) || c == '/' || c == '-' || c == '_' || c == '?' || c == '#' || c == '%' ||
+			(c == '.' && i+1 < len(line) && isASCIIAlnum(rune(line[i+1]))) {
+			return false
+		}
+	}
+	return true
+}
+
 // patternHomeName reports whether name could be a person's home folder:
 // not a placeholder, not a variable or template, only the characters user
 // names take.
-func patternHomeName(name string) bool {
-	if name == "" || strings.ContainsAny(name, "$%<>{}*…") || strings.Contains(name, "..") || !patternName.MatchString(name) {
+func patternHomeName(name string, allowSpace bool) bool {
+	re := patternName
+	if allowSpace {
+		re = patternNameSpace
+	}
+	if name == "" || strings.ContainsAny(name, "$%<>{}*…") || strings.Contains(name, "..") || !re.MatchString(name) {
 		return false
 	}
 	// One letter (/home/u/) is a stand-in; a dot first (/home/.config/)
