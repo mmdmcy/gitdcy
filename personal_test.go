@@ -72,3 +72,34 @@ func TestPersonalWholeWordIsNotFoundInsideAnother(t *testing.T) {
 		}
 	}
 }
+
+func TestPersonalLogScansAddedLinesStartingWithDoublePlus(t *testing.T) {
+	s := newRulesSandbox(t)
+	work, _ := s.repo("app")
+	s.commit(work, "notes.txt", "before\n")
+	addr1 := personalAt("first", "gmail.com")
+	addr2 := personalAt("second", "gmail.com")
+	addr3 := personalAt("third", "gmail.com")
+	content := "++ b/fake.txt " + addr1 + "\n++" + addr2 + "\nplain " + addr3 + "\n"
+	s.commit(work, "notes.txt", content)
+	commits, err := personalLog(work, []string{"-n", "1"}, "", personalConfig{}, map[string]bool{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commits) != 1 {
+		t.Fatalf("got %d commits", len(commits))
+	}
+	got := map[string]string{}
+	for _, f := range commits[0].findings {
+		got[f.Place] = f.Shown
+	}
+	for place, want := range map[string]string{
+		"notes.txt:1": "f…@gmail.com",
+		"notes.txt:2": "+…@gmail.com", // "++" is preserved and matched as part of the local part
+		"notes.txt:3": "t…@gmail.com",
+	} {
+		if got[place] != want {
+			t.Errorf("place %s: got %q, want %q (all findings: %+v)", place, got[place], want, commits[0].findings)
+		}
+	}
+}

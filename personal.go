@@ -435,6 +435,24 @@ type personalCommit struct {
 	findings  []Finding
 }
 
+// personalHunkRange parses a unified diff hunk range (`-12,3`, `+42`, etc.).
+func personalHunkRange(spec string) (start, count uint64, ok bool) {
+	spec = strings.TrimLeft(spec, "-+")
+	num, cnt, hasComma := strings.Cut(spec, ",")
+	start, err := strconv.ParseUint(num, 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	if !hasComma {
+		return start, 1, true
+	}
+	count, err = strconv.ParseUint(cnt, 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	return start, count, true
+}
+
 // personalHeader reports whether a record of personalLog's output starts as
 // a commit does: its full id, then the field separator. A diff line or a
 // message can hold the record separator too; what follows it is no commit.
@@ -536,12 +554,37 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 			key("message", line)
 		}
 		pem = secretPEM{}
-		lineNo := uint64(0)
+		lineNo, oldLeft, newLeft := uint64(0), uint64(0), uint64(0)
 		// The file the diff header names and its new blob, for a binary one.
 		header, blob := "", ""
 		for _, line := range lines(diff) {
+			if oldLeft > 0 || newLeft > 0 {
+				if added, ok := strings.CutPrefix(line, "+"); ok {
+					place := path + ":" + strconv.FormatUint(lineNo, 10)
+					note(place, added)
+					key(place, added)
+					lineNo++
+					if newLeft > 0 {
+						newLeft--
+					}
+				} else if strings.HasPrefix(line, "-") {
+					if oldLeft > 0 {
+						oldLeft--
+					}
+				} else if strings.HasPrefix(line, " ") {
+					lineNo++
+					if oldLeft > 0 {
+						oldLeft--
+					}
+					if newLeft > 0 {
+						newLeft--
+					}
+				}
+				continue
+			}
 			if names, ok := strings.CutPrefix(line, "diff --git "); ok {
-				header, blob = binaryDiffPath(names), ""
+				header, blob, path = binaryDiffPath(names), "", ""
+				pem = secretPEM{}
 			} else if index, ok := strings.CutPrefix(line, "index "); ok && header != "" {
 				if fields := strings.Fields(index); len(fields) > 0 {
 					_, blob, _ = strings.Cut(fields[0], "..")
@@ -561,20 +604,20 @@ func personalLog(repo string, revs []string, stdin string, config personalConfig
 			} else if file, ok := strings.CutPrefix(line, "+++ b/"); ok {
 				path = file
 				pem = secretPEM{}
+			} else if line == "+++ /dev/null" {
+				path = ""
+				pem = secretPEM{}
 			} else if hunk, ok := strings.CutPrefix(line, "@@ "); ok {
 				pem = secretPEM{}
-				lineNo = 0
+				lineNo, oldLeft, newLeft = 0, 0, 0
 				if fields := strings.Fields(hunk); len(fields) > 1 {
-					number, _, _ := strings.Cut(strings.TrimLeft(fields[1], "+"), ",")
-					if n, err := strconv.ParseUint(number, 10, 64); err == nil {
-						lineNo = n
+					if _, cnt, ok := personalHunkRange(fields[0]); ok {
+						oldLeft = cnt
+					}
+					if start, cnt, ok := personalHunkRange(fields[1]); ok {
+						lineNo, newLeft = start, cnt
 					}
 				}
-			} else if added, ok := strings.CutPrefix(line, "+"); ok && !strings.HasPrefix(line, "+++") {
-				place := path + ":" + strconv.FormatUint(lineNo, 10)
-				note(place, added)
-				key(place, added)
-				lineNo++
 			}
 		}
 		commits = append(commits, c)
