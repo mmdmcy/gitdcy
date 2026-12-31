@@ -1,5 +1,7 @@
 # Repository rules
 
+Contents: [Programs and large files](#programs-and-large-files) · [Reviewing an old home path](#reviewing-an-old-home-path) · [Personal data by its shape](#personal-data-by-its-shape) · [Tokens and private keys](#tokens-and-private-keys) · [Every checkout at once](#every-checkout-at-once) · [Mirrors](#mirrors) · [No dirty dishes](#no-dirty-dishes)
+
 A repository's rules travel with the repository, not with a folder on one
 device. They are declared once per repository in the owner's rules file, a
 private TOML file, and found by the repository's identity: its first (root)

@@ -1,5 +1,7 @@
 # Checkouts, relate, carry
 
+Contents: [Checkouts](#checkouts) · [Relate](#relate) · [Carry](#carry)
+
 ## Checkouts
 
 `gitdcy checkouts [PATH...]` fetches each checkout's upstream and says where
